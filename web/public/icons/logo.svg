@@ -1,12 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <rect width="64" height="64" rx="14" fill="#1c1c1e"/>
-<rect x="9" y="9" width="12" height="12" rx="3" fill="#ff7a8a"/>
-<rect x="26" y="9" width="12" height="12" rx="3" fill="#30d158"/>
-<rect x="43" y="9" width="12" height="12" rx="3" fill="#7d7aff"/>
-<rect x="9" y="26" width="12" height="12" rx="3" fill="#ff9f0a"/>
-<rect x="26" y="26" width="12" height="12" rx="3" fill="#ff6fd8"/>
-<rect x="43" y="26" width="12" height="12" rx="3" fill="#64d2ff"/>
-<rect x="9" y="43" width="12" height="12" rx="3" fill="#da8fff"/>
-<rect x="26" y="43" width="12" height="12" rx="3" fill="#ffcc4d"/>
-<rect x="43" y="43" width="12" height="12" rx="3" fill="#e0a96d"/>
+<g fill="none" stroke-width="8" stroke-linecap="round">
+<path d="M37.42 13.79A19 19 0 0 1 41.05 15.29" stroke="#ff7a8a"/>
+<path d="M48.71 22.95A19 19 0 0 1 50.21 26.58" stroke="#ff9f0a"/>
+<path d="M50.21 37.42A19 19 0 0 1 48.71 41.05" stroke="#ffcc4d"/>
+<path d="M41.05 48.71A19 19 0 0 1 37.42 50.21" stroke="#30d158"/>
+<path d="M26.58 50.21A19 19 0 0 1 22.95 48.71" stroke="#64d2ff"/>
+<path d="M15.29 41.05A19 19 0 0 1 13.79 37.42" stroke="#7d7aff"/>
+<path d="M13.79 26.58A19 19 0 0 1 15.29 22.95" stroke="#da8fff"/>
+<path d="M22.95 15.29A19 19 0 0 1 26.58 13.79" stroke="#ff6fd8"/>
+</g>
+<circle cx="32" cy="32" r="4.5" fill="#f2f2f7"/>
 </svg>

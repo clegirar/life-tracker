@@ -41,20 +41,31 @@ function SourcesIcon() {
   )
 }
 
-/** Le logo, « la grille du jour » : les couleurs des trackers en mode sombre (le même que /icons/logo.svg). */
-const LOGO_TILES = [
-  ['#ff7a8a', '#30d158', '#7d7aff'],
-  ['#ff9f0a', '#ff6fd8', '#64d2ff'],
-  ['#da8fff', '#ffcc4d', '#e0a96d'],
+/**
+ * Le logo, « le cadran du jour » : huit arcs d'un anneau de 24 h, aux couleurs des trackers en mode sombre
+ * rangées par teinte, et un point blanc au centre (le même que /icons/logo.svg).
+ */
+const LOGO_ARCS: [string, string][] = [
+  ['M37.42 13.79A19 19 0 0 1 41.05 15.29', '#ff7a8a'],
+  ['M48.71 22.95A19 19 0 0 1 50.21 26.58', '#ff9f0a'],
+  ['M50.21 37.42A19 19 0 0 1 48.71 41.05', '#ffcc4d'],
+  ['M41.05 48.71A19 19 0 0 1 37.42 50.21', '#30d158'],
+  ['M26.58 50.21A19 19 0 0 1 22.95 48.71', '#64d2ff'],
+  ['M15.29 41.05A19 19 0 0 1 13.79 37.42', '#7d7aff'],
+  ['M13.79 26.58A19 19 0 0 1 15.29 22.95', '#da8fff'],
+  ['M22.95 15.29A19 19 0 0 1 26.58 13.79', '#ff6fd8'],
 ]
 
 function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg className="logo" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" data-testid="logo">
       <rect width="64" height="64" rx="14" fill="#1c1c1e" />
-      {LOGO_TILES.map((row, y) =>
-        row.map((fill, x) => <rect key={`${x}-${y}`} x={9 + 17 * x} y={9 + 17 * y} width="12" height="12" rx="3" fill={fill} />),
-      )}
+      <g fill="none" strokeWidth="8" strokeLinecap="round">
+        {LOGO_ARCS.map(([d, stroke]) => (
+          <path key={d} d={d} stroke={stroke} />
+        ))}
+      </g>
+      <circle cx="32" cy="32" r="4.5" fill="#f2f2f7" />
     </svg>
   )
 }
