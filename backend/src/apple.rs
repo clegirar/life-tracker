@@ -18,7 +18,8 @@ use chrono::{DateTime, FixedOffset, SecondsFormat, Timelike, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::ingest_client::{IngestClient, IngestFailure, http_client};
+use crate::import_upload::{MAX_BATCH_BYTES, Uploader};
+use crate::ingest_client::{IngestClient, http_client};
 use crate::music::fold;
 
 pub const KIND: &str = "apple.play_history_row";
@@ -44,10 +45,6 @@ const WHITELIST: [&str; 14] = [
     "UTC Offset In Seconds",
     "Offline",
 ];
-
-/// Marge sous la limite de l'API (1 Mo, 500 enregistrements).
-const MAX_BATCH_BYTES: usize = 900_000;
-const MAX_BATCH_RECORDS: usize = 500;
 
 /// Lit un enregistrement CSV (RFC 4180 : guillemets doublés, retours à la ligne entre guillemets).
 /// Pas de bibliothèque : le format est simple, et une dépendance de plus pour cela n'en vaut pas la peine.
@@ -560,83 +557,6 @@ pub fn load_attribution(dir: &Path) -> Result<Attribution> {
     Ok(attribution)
 }
 
-/// Un refus d'authentification ou un droit manquant ne s'arrangera pas en réessayant.
-fn is_final(failure: &IngestFailure) -> bool {
-    failure.reason == "kind_not_declared" || matches!(failure.status, Some(400..=499))
-}
-
-fn describe(failure: &IngestFailure) -> String {
-    match (failure.reason, failure.status) {
-        ("kind_not_declared", _) => format!("le droit {KIND} manque à cette source"),
-        (_, Some(401)) => "token refusé".to_owned(),
-        (_, Some(status)) => format!("réponse {status} de l'API d'ingestion"),
-        (reason, None) => format!("API d'ingestion injoignable ({reason})"),
-    }
-}
-
-struct Uploader {
-    client: IngestClient,
-    max_attempts: u32,
-    retry_base: Duration,
-    batch: Vec<Value>,
-    bytes: usize,
-}
-
-impl Uploader {
-    /// Le lot est renvoyé entier après une coupure : ce qui était écrit revient en `duplicate`.
-    async fn flush(&mut self, report: &mut Report) -> Result<()> {
-        if self.batch.is_empty() {
-            return Ok(());
-        }
-        let mut attempt = 0;
-        let results = loop {
-            attempt += 1;
-            match self.client.send(&self.batch).await {
-                Ok(results) => break results,
-                Err(failure) if is_final(&failure) || attempt >= self.max_attempts => {
-                    print_progress(report);
-                    bail!(
-                        "{} ; relancer l'import : ce qui est déjà passé reviendra en duplicate",
-                        describe(&failure)
-                    );
-                }
-                Err(_) => {
-                    tokio::time::sleep(self.retry_base * 2u32.pow(attempt.min(6) - 1)).await;
-                }
-            }
-        };
-        for result in results {
-            match result.status.as_str() {
-                "accepted" => report.accepted += 1,
-                "duplicate" => report.duplicate += 1,
-                _ => {
-                    let reason = result.reason.unwrap_or_else(|| "unknown".to_owned());
-                    *report.rejected.entry(reason).or_default() += 1;
-                }
-            }
-        }
-        self.batch.clear();
-        self.bytes = 0;
-        Ok(())
-    }
-
-    async fn push(&mut self, record: Value, size: usize, report: &mut Report) -> Result<()> {
-        if self.batch.len() == MAX_BATCH_RECORDS || self.bytes + size > MAX_BATCH_BYTES {
-            self.flush(report).await?;
-        }
-        self.batch.push(record);
-        self.bytes += size;
-        Ok(())
-    }
-}
-
-fn print_progress(report: &Report) {
-    eprintln!(
-        "arrêt : {} accepted, {} duplicate",
-        report.accepted, report.duplicate
-    );
-}
-
 /// Lit, déduit, envoie. Reprendre après une coupure, c'est relancer : le dédoublonnage du journal
 /// remplace tout état local, et l'archive reste montée en lecture seule.
 pub async fn run(config: Config) -> Result<Report> {
@@ -649,18 +569,17 @@ pub async fn run(config: Config) -> Result<Report> {
     };
     let attribution = load_attribution(dir)?;
 
-    let mut uploader = Uploader {
-        client: IngestClient::new(
+    let mut uploader = Uploader::new(
+        IngestClient::new(
             http_client()?,
             &config.ingest_url,
             &config.token,
             concat!("apple-import-", env!("CARGO_PKG_VERSION")),
         ),
-        max_attempts: config.max_attempts,
-        retry_base: config.retry_base,
-        batch: Vec::with_capacity(MAX_BATCH_RECORDS),
-        bytes: 0,
-    };
+        KIND,
+        config.max_attempts,
+        config.retry_base,
+    );
     let mut reader = CsvReader::new(open(dir, PLAY_ACTIVITY)?)?;
     let header = reader.next_record()?.context("Play Activity vide")?;
     let columns = Columns::locate(&header, &WHITELIST)?;
@@ -680,11 +599,14 @@ pub async fn run(config: Config) -> Result<Report> {
             Err(reason) => *report.ignored.entry(reason.name()).or_default() += 1,
             Ok((record, source, size)) => {
                 *report.attribution.entry(source).or_default() += 1;
-                uploader.push(record, size, &mut report).await?;
+                uploader.push(record, size).await?;
             }
         }
     }
-    uploader.flush(&mut report).await?;
+    uploader.flush().await?;
+    report.accepted = uploader.sent.accepted;
+    report.duplicate = uploader.sent.duplicate;
+    report.rejected = uploader.sent.rejected;
     Ok(report)
 }
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use life_tracker::interpreters::INTERPRETERS;
-use life_tracker::{admin, api, apple, collector, db, engine, privacy, replay};
+use life_tracker::{admin, api, apple, collector, db, engine, privacy, replay, valorant_import};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -184,6 +184,20 @@ enum Command {
         /// Le dossier des trois fichiers lus, jamais modifié
         #[arg(long, env = "APPLE_ARCHIVE_DIR", default_value = "/archive")]
         archive: PathBuf,
+        #[arg(long, env = "INGEST_URL")]
+        ingest_url: String,
+    },
+    /// Envoie l'historique de VALORANT de l'export RGPD de Riot à l'API d'ingestion, sous la source
+    /// `valorant`, sans jamais connaître la base. Le token se lit sur l'entrée standard, jamais en
+    /// argument. Reprendre, c'est relancer : tout revient en duplicate
+    ImportValorant {
+        /// Le fichier `valorant_match_history_uc.json` de l'export, jamais modifié
+        #[arg(
+            long,
+            env = "VALORANT_EXPORT_FILE",
+            default_value = "/export/valorant_match_history_uc.json"
+        )]
+        file: PathBuf,
         #[arg(long, env = "INGEST_URL")]
         ingest_url: String,
     },
@@ -490,6 +504,7 @@ async fn main() -> Result<()> {
             archive,
             ingest_url,
         } => import_apple(archive, ingest_url).await,
+        Command::ImportValorant { file, ingest_url } => import_valorant(file, ingest_url).await,
         Command::Migrate { database_url } => {
             let pool = db::pool(&database_url)?;
             db::MIGRATOR.run(&pool).await.context("migrations")?;
@@ -615,6 +630,42 @@ async fn import_apple(archive_dir: PathBuf, ingest_url: String) -> Result<()> {
     }
     if !report.rejected.is_empty() {
         bail!("des lignes ont été rejetées : voir les comptes");
+    }
+    Ok(())
+}
+
+/// Comme l'import Apple : des nombres, des motifs fixes et l'empreinte du fichier, rien des lignes.
+async fn import_valorant(file: PathBuf, ingest_url: String) -> Result<()> {
+    let token = read_secret("Token de la source : ")?;
+    if token.is_empty() {
+        bail!("token vide : il se lit sur l'entrée standard");
+    }
+    let report = valorant_import::run(valorant_import::Config {
+        file,
+        ingest_url,
+        token,
+        max_attempts: 8,
+        retry_base: Duration::from_secs(2),
+    })
+    .await?;
+    println!(
+        "empreinte {} : {}",
+        valorant_import::FILE_NAME,
+        report.sha256
+    );
+    println!("parties lues : {}", report.read);
+    println!("accepted : {}", report.accepted);
+    println!("duplicate : {}", report.duplicate);
+    println!("rejected : {}", report.rejected.values().sum::<u64>());
+    for (reason, count) in &report.rejected {
+        println!("  {reason} : {count}");
+    }
+    println!("ignorées : {}", report.ignored.values().sum::<u64>());
+    for (reason, count) in &report.ignored {
+        println!("  {reason} : {count}");
+    }
+    if !report.rejected.is_empty() {
+        bail!("des parties ont été rejetées : voir les comptes");
     }
     Ok(())
 }

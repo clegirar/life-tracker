@@ -253,6 +253,12 @@ pub static INTERPRETERS: &[Interpreter] = &[
         schema_version: 1,
         interpret: valorant_match,
     },
+    Interpreter {
+        kind: "valorant.export_match",
+        version: 1,
+        schema_version: 1,
+        interpret: valorant_export_match,
+    },
 ];
 
 /// Un café : un événement à l'heure de l'enveloppe. La charge utile, attendue vide, est ignorée.
@@ -1548,8 +1554,17 @@ fn lol_queue_name(id: i64, mode: Option<&str>) -> String {
 }
 
 fn match_id<'a>(payload: &'a Value, error: &'static str) -> Result<&'a str, InterpretError> {
+    match_id_in(payload, "match_id", error)
+}
+
+/// Un identifiant de partie lu dans `field` : lettres, chiffres, `_` et `-`, 64 octets au plus.
+fn match_id_in<'a>(
+    payload: &'a Value,
+    field: &str,
+    error: &'static str,
+) -> Result<&'a str, InterpretError> {
     payload
-        .get("match_id")
+        .get(field)
         .and_then(Value::as_str)
         .filter(|id| {
             (1..=MAX_MATCH_ID_BYTES).contains(&id.len())
@@ -1602,15 +1617,9 @@ fn riot_flag(payload: &Value, field: &str, error: &'static str) -> Result<bool, 
         .ok_or(InterpretError(error))
 }
 
-/// Les sorties communes d'une partie : son temps de jeu en tranches d'une heure au plus depuis son
-/// début, la déclaration « déjà connu » de son jeu, et la partie, avec son personnage s'il y en a un.
-fn match_outputs(
-    record: &Record,
-    game: RiotGame,
-    played_ms: i64,
-    character: Option<Item>,
-    details: Value,
-) -> Vec<Output> {
+/// Le temps de jeu en tranches d'une heure au plus depuis le début (l'enveloppe), et la déclaration
+/// « déjà connu » du jeu : ce que donne toute partie, et seul ce que donne le stand de tir.
+fn play_outputs(record: &Record, game: RiotGame, played_ms: i64) -> Vec<Output> {
     let mut outputs = Vec::new();
     let mut start = record.occurred_at;
     let mut remaining = played_ms;
@@ -1629,6 +1638,19 @@ fn match_outputs(
         items: vec![game.item()],
         ..Event::at_envelope(record, "game.known")
     }));
+    outputs
+}
+
+/// Les sorties communes d'une partie : son temps de jeu et la déclaration « déjà connu » de son jeu
+/// (`play_outputs`), puis la partie, avec son personnage s'il y en a un.
+fn match_outputs(
+    record: &Record,
+    game: RiotGame,
+    played_ms: i64,
+    character: Option<Item>,
+    details: Value,
+) -> Vec<Output> {
+    let mut outputs = play_outputs(record, game, played_ms);
     let mut items = vec![game.item()];
     items.extend(character);
     outputs.push(Output::Event(Event {
@@ -1770,6 +1792,93 @@ fn valorant_match(record: &Record) -> Result<Vec<Output>, InterpretError> {
             "map": map,
             "rounds_won": rounds_won,
             "rounds_lost": rounds_lost,
+            "played_ms": played_ms,
+        }),
+    ))
+}
+
+/// L'écriture des heures de l'export RGPD de Riot : `2021-06-11 15:17:49`, en UTC, sans décalage
+/// (une fraction de seconde, si elle venait, est acceptée). Aussi lue par l'outil d'import.
+pub fn valorant_export_time(text: &str) -> Option<DateTime<Utc>> {
+    chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f")
+        .ok()
+        .map(|at| at.and_utc())
+}
+
+/// Le nom d'une file de l'export, aligné sur celui que donne HenrikDev (relevés en production :
+/// « Unrated », « Competitive », « Swiftplay », « Custom Game », « skirmish_2v2 »), pour qu'une même
+/// file ne porte qu'un nom dans la carte et le MCP. Un type absent de la table garde son nom brut.
+fn valorant_export_queue(game_type: &str) -> &str {
+    match game_type {
+        "Ranked" => "Competitive",
+        "Unrated" => "Unrated",
+        "Deathmatch" => "Deathmatch",
+        "Hurm" => "Team Deathmatch",
+        "Spike Rush" => "Spike Rush",
+        "Swiftplay" => "Swiftplay",
+        "Ggteam" => "Escalation",
+        "Onefa" => "Replication",
+        "Snowball" => "Snowball Fight",
+        "Skirmish2V2" => "skirmish_2v2",
+        other => other,
+    }
+}
+
+/// `{game_id, game_start_time_utc, game_end_time_utc, game_mode, game_type, game_outcome, realm_id}` :
+/// une ligne de l'export RGPD de Riot (`valorant_match_history_uc.json`), telle quelle, à son début
+/// (l'enveloppe). Temps de jeu : la fin moins le début, lus dans la charge utile. File : le mode pour
+/// une partie personnalisée ou la découverte du jeu (`Custom Game`, `New Player Experience`), sinon le
+/// type de partie, nommé comme chez HenrikDev ; `Not Applicable` ne nomme rien. Résultat : `win` ou
+/// `loss` (une partie personnalisée garde le sien, HenrikDev en donne un), rien pour la découverte du
+/// jeu. Ni carte, ni agent, ni rounds : l'export ne les donne pas. Le stand de tir (`ShootingRange`)
+/// compte comme temps de jeu, jamais comme une partie : pas de `game.match`.
+fn valorant_export_match(record: &Record) -> Result<Vec<Output>, InterpretError> {
+    const ERROR: &str = "valorant.export_match: invalid match";
+    let payload = &record.payload;
+    let id = match_id_in(payload, "game_id", "valorant.export_match: invalid game_id")?;
+    let time = |field| {
+        payload
+            .get(field)
+            .and_then(Value::as_str)
+            .and_then(valorant_export_time)
+            .ok_or(InterpretError(ERROR))
+    };
+    let played_ms = (time("game_end_time_utc")? - time("game_start_time_utc")?).num_milliseconds();
+    if !(1..=MAX_MATCH_MS).contains(&played_ms) {
+        return Err(InterpretError(ERROR));
+    }
+    let mode = riot_name(payload, "game_mode", ERROR)?;
+    let game_type =
+        riot_name(payload, "game_type", ERROR)?.filter(|kind| *kind != "Not Applicable");
+    let outcome = riot_name(payload, "game_outcome", ERROR)?;
+    if mode == Some("ShootingRange") {
+        return Ok(play_outputs(record, RiotGame::Valorant, played_ms));
+    }
+    let queue = match mode {
+        Some(name @ ("Custom Game" | "New Player Experience")) => Some(name),
+        _ => game_type.map(valorant_export_queue).or(mode),
+    };
+    let result = match (mode, outcome) {
+        (Some("New Player Experience"), _) => None,
+        (_, Some("Win")) => Some("win"),
+        (_, Some("Loss")) => Some("loss"),
+        _ => None,
+    };
+    Ok(match_outputs(
+        record,
+        RiotGame::Valorant,
+        played_ms,
+        None,
+        json!({
+            "game": RiotGame::Valorant.code(),
+            "match_id": id,
+            "queue": queue,
+            "mode": null,
+            "result": result,
+            "character": null,
+            "map": null,
+            "rounds_won": null,
+            "rounds_lost": null,
             "played_ms": played_ms,
         }),
     ))
@@ -3146,6 +3255,122 @@ mod tests {
         assert_eq!(played.details["map"], "Ascent");
         assert_eq!(played.items[1].item_key, "valorant:jett");
         assert_eq!(played.items[0].item_key, "riot:valorant");
+    }
+
+    /// Une ligne de l'export RGPD, d'identifiant fictif.
+    fn export_payload(mode: &str, game_type: &str, outcome: &str, start: &str, end: &str) -> Value {
+        json!({
+            "game_id": "5f0c2b9e-0000-4000-8000-000000000001", "game_start_time_utc": start,
+            "game_end_time_utc": end, "game_mode": mode, "game_type": game_type,
+            "game_outcome": outcome, "realm_id": "eu",
+        })
+    }
+
+    fn export_events(mode: &str, game_type: &str, outcome: &str) -> Vec<Event> {
+        let payload = export_payload(
+            mode,
+            game_type,
+            outcome,
+            "2026-10-13 07:42:10",
+            "2026-10-13 08:17:10",
+        );
+        events_of(valorant_export_match(&record(payload)).unwrap())
+    }
+
+    #[test]
+    fn a_ranked_win_from_the_export_is_named_like_henrikdev() {
+        let events = export_events("Matchmaking", "Ranked", "Win");
+        let metrics: Vec<&str> = events.iter().map(|e| e.metric).collect();
+        assert_eq!(metrics, ["game.play", "game.known", "game.match"]);
+        assert_eq!(events[0].details, json!({"played_ms": 2_100_000}));
+        assert_eq!(events[0].occurred_at, record(json!({})).occurred_at);
+        assert_eq!(events[0].items[0].item_key, "riot:valorant");
+        let played = events.last().unwrap();
+        assert_eq!(played.items.len(), 1, "ni agent ni carte dans l'export");
+        assert_eq!(
+            played.details,
+            json!({"game": "valorant", "match_id": "5f0c2b9e-0000-4000-8000-000000000001",
+                   "queue": "Competitive", "mode": null, "result": "win", "character": null,
+                   "map": null, "rounds_won": null, "rounds_lost": null, "played_ms": 2_100_000})
+        );
+        for (game_type, queue) in [
+            ("Unrated", "Unrated"),
+            ("Hurm", "Team Deathmatch"),
+            ("Ggteam", "Escalation"),
+            ("Onefa", "Replication"),
+            ("Snowball", "Snowball Fight"),
+            ("Skirmish2V2", "skirmish_2v2"),
+            ("Swiftplay", "Swiftplay"),
+        ] {
+            let events = export_events("Matchmaking", game_type, "Loss");
+            let played = events.last().unwrap();
+            assert_eq!(played.details["queue"], queue, "{game_type}");
+            assert_eq!(played.details["result"], "loss");
+        }
+    }
+
+    #[test]
+    fn a_custom_game_keeps_its_result_and_the_first_steps_have_none() {
+        let custom = export_events("Custom Game", "Not Applicable", "Win");
+        let played = custom.last().unwrap();
+        assert_eq!(played.metric, "game.match");
+        assert_eq!(played.details["queue"], "Custom Game");
+        assert_eq!(played.details["result"], "win");
+        let tutorial = export_events("New Player Experience", "Not Applicable", "Loss");
+        let played = tutorial.last().unwrap();
+        assert_eq!(played.details["queue"], "New Player Experience");
+        assert_eq!(played.details["result"], Value::Null);
+    }
+
+    #[test]
+    fn the_shooting_range_is_play_time_without_a_match() {
+        let events = export_events("ShootingRange", "Not Applicable", "Loss");
+        let metrics: Vec<&str> = events.iter().map(|e| e.metric).collect();
+        assert_eq!(metrics, ["game.play", "game.known"]);
+        assert_eq!(events[0].details["played_ms"], 2_100_000);
+    }
+
+    #[test]
+    fn an_unknown_game_type_keeps_its_raw_name() {
+        let events = export_events("Matchmaking", "Newmap", "Win");
+        assert_eq!(events.last().unwrap().details["queue"], "Newmap");
+        let events = export_events("Mode Inconnu", "Not Applicable", "Win");
+        assert_eq!(events.last().unwrap().details["queue"], "Mode Inconnu");
+    }
+
+    #[test]
+    fn an_unusable_export_line_is_an_error_that_cites_nothing() {
+        let start = "2026-10-13 07:42:10";
+        for (end, why) in [
+            (start, "durée nulle"),
+            ("2026-10-13 07:42:09", "durée négative"),
+            ("2026-10-13 13:42:11", "plus de six heures"),
+            ("13/10/2026 08:00", "heure illisible"),
+        ] {
+            let payload = export_payload("Matchmaking", "Unrated", "Win", start, end);
+            let err = valorant_export_match(&record(payload)).unwrap_err();
+            assert_eq!(err.0, "valorant.export_match: invalid match", "{why}");
+        }
+        let six_hours = export_payload(
+            "Matchmaking",
+            "Unrated",
+            "Win",
+            start,
+            "2026-10-13 13:42:10",
+        );
+        assert!(valorant_export_match(&record(six_hours)).is_ok());
+        for id in [json!("pas un uuid"), json!(""), Value::Null, json!(42)] {
+            let mut payload = export_payload(
+                "Matchmaking",
+                "Unrated",
+                "Win",
+                start,
+                "2026-10-13 08:00:00",
+            );
+            payload["game_id"] = id;
+            let err = valorant_export_match(&record(payload)).unwrap_err();
+            assert_eq!(err.0, "valorant.export_match: invalid game_id");
+        }
     }
 
     #[test]
