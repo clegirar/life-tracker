@@ -15,6 +15,7 @@ Runbook de l'étape 4, joué sur le NAS (voir « Ce qui reste à vérifier »). 
 | `collector` | Interroge Last.fm, Garmin, YouTube et Steam, écrit par l'API d'ingestion ; un état par connecteur (`state.json`, `garmin-state.json`, `youtube-state.json`, `steam-state.json`) dans le volume `life-tracker-prod-collector-state` | `secrets/collector.env` (clés, utilisateur, un token par source) | `collect`, `egress` |
 | `admin` | Profil `admin`, lancé à la main | `secrets/admin.env` (`tracker_admin`) | `data` |
 | `apple-import` | Profil `import`, lancé à la main : l'import de l'export Apple | Le token sur l'entrée standard, l'archive en lecture seule | `collect` |
+| `valorant-import` | Profil `import`, lancé à la main : l'import de l'historique VALORANT (export RGPD de Riot) | Le token de la source `valorant` sur l'entrée standard, le fichier en lecture seule | `collect` |
 | `mcp` | Serveur MCP (étape 9) : OAuth et outils en lecture seule ; jetons OAuth hachés dans le volume `life-tracker-prod-mcp-state` | `secrets/mcp.env` (jeton de service, haché du secret de connexion) | `read`, `mcp-edge` |
 
 `web` publie un port, sur `127.0.0.1:18080` par défaut, et `mcp` le sien, sur `127.0.0.1:18443` (Tailscale Funnel). `read` relie le seul MCP au backend, sans sortie ; `mcp-edge` ne porte que le port publié du MCP, sans NAT sortant : le MCP ne joint ni la base ni Internet. `data`, `front` et `collect` n'ont aucune sortie, et `data` n'a aucune adresse côté hôte. `egress` est la seule sortie vers Internet, et seul le collecteur y est : il ne voit pas la base, et le backend ne voit pas Internet. Docker ne filtre pas par destination : le collecteur pourrait joindre autre chose que ses services (Last.fm, Garmin, Google, Steam), ce que limitent l'absence de secret de base, `read_only` et l'absence de tout port entrant. Il ne connaît que ce qu'il envoie déjà.
@@ -1158,6 +1159,88 @@ Puis, par le MCP, `inventory` : le nombre de « Vidéos YouTube » tombe à ≈1
 **Perdre `riot-state.json` ou `valorant-state.json`** ne crée aucun doublon (chaque partie a pour clé son identifiant) : le passage suivant relit tout l'historique, et l'ingestion écarte ce qu'elle a déjà.
 
 **Retour arrière.** Couper l'un ou l'autre : retirer ses lignes (`RIOT_*`, ou `HENRIK_API_KEY` et `VALORANT_*`) de `secrets/collector.env`, puis `sudo docker compose up -d collector`. Le journal garde ce qui est entré ; `admin revoke-source riot` (ou `valorant`) coupe le token de la source. Revenir à une image d'avant : la migration ajoute des registres que l'ancienne version ignore, rien n'est perdu.
+
+## Import de l'historique VALORANT (export RGPD de Riot)
+
+À faire une fois, sur le NAS déjà en service, après la release qui contient `import-valorant`. Choix au journal des décisions de [l'architecture](architecture.md), 2 déc. 2026. La PR part en production à la fusion, migration comprise (`20261202120000_valorant_export.sql`, par le service `migrate` : un type, `valorant.export_match` ; pas de `rebuild`, aucun enregistrement existant ne change). **Avant la fusion**, recopier `compose.yaml` comme à l'étape 4 de « Mise à jour vers l'étape 5 » : il ajoute le service `valorant-import` (profil `import`, réseau `collect` seulement, ni base ni Internet). Dans chaque `docker compose run -T` ou `exec -T`, `</dev/null` évite d'avaler la ligne collée suivante. Je ne lance rien de tout cela depuis le dépôt.
+
+L'import passe par la source `valorant`, celle du connecteur HenrikDev, avec la même clé par partie (`valorant:<game_id>`) : les parties déjà reçues de HenrikDev reviennent en `duplicate` et gardent leur agent, leur carte et leurs rounds. Le token est celui de `VALORANT_TOKEN`, dans `secrets/collector.env` : aucune source nouvelle, aucun secret nouveau.
+
+1. Sur le Mac, le seul fichier lu, `valorant_match_history_uc.json` (dans l'export, `EXPORT` ci-dessous), vers mon dossier du NAS, sans `/tmp`, qu'un autre compte du NAS pourrait voir :
+
+   ```sh
+   ssh NAS 'umask 077; mkdir -p ~/valorant-import'
+   scp -O "$EXPORT/valorant_match_history_uc.json" NAS:valorant-import/
+   ```
+
+   Puis sur le NAS, en root dans le dossier en `700`. `HOME_NAS` est le dossier de mon compte. Le fichier, lisible par le seul utilisateur du conteneur (`10001`), monté en lecture seule :
+
+   ```sh
+   sudo -i
+   cd /volume1/docker/life-tracker
+   HOME_NAS=/var/services/homes/MON_COMPTE
+   (umask 077; mkdir -p imports/valorant)
+   chmod 700 imports
+   mv "$HOME_NAS/valorant-import/valorant_match_history_uc.json" imports/valorant/
+   rmdir "$HOME_NAS/valorant-import"
+   chown -R 10001:10001 imports/valorant
+   chmod 500 imports/valorant
+   chmod 400 imports/valorant/valorant_match_history_uc.json
+   sudo docker compose run --rm -T --entrypoint sh valorant-import -c 'id -u; ls /export | wc -l; touch /export/x 2>&1 | head -1; getent hosts db || echo "base inconnue"' </dev/null   # 10001, 1, refus d'écriture, base inconnue
+   ```
+
+2. **Avant tout droit, vérifier que l'export et HenrikDev parlent des mêmes parties** : les identifiants que le collecteur a gardés dans `valorant-state.json` (volume `life-tracker-prod-collector-state`) doivent se retrouver parmi les `game_id` de l'export. Lecture seule, rien n'est écrit ; seuls deux nombres s'affichent (`jq` est fourni par DSM 7) :
+
+   ```sh
+   STATE=$(sudo docker compose exec -T collector cat /var/lib/life-tracker/valorant-state.json </dev/null)
+   jq -n --argjson s "$STATE" --slurpfile e imports/valorant/valorant_match_history_uc.json \
+     '($e[0] | map(select(.game_id | type == "string") | {key: .game_id, value: true}) | from_entries) as $ids | [($s.done | length), ([$s.done[] | select($ids[.])] | length)]'
+   unset STATE
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select count(*) from core.records where kind = 'valorant.match'" </dev/null   # ≈ 36
+   ```
+
+   Attendu : deux nombres égaux (≈ 36), à peu de chose près les parties du journal. Seule une partie jouée après la date de l'export peut manquer. **Si une part notable manque, s'arrêter et me demander** : les identifiants de HenrikDev et ceux de l'export ne seraient pas les mêmes, et l'import doublerait ces parties.
+
+3. Le droit, sur la source `valorant` seulement :
+
+   ```sh
+   sudo docker compose run --rm -T admin grant-kind valorant valorant.export_match </dev/null
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select k.kind from core.source_kinds k join core.sources s on s.id = k.source_id where s.name = 'valorant' and k.revoked_at is null order by 1" </dev/null   # valorant.export_match, valorant.match
+   ```
+
+4. L'import, avec le token de la source `valorant` sur l'entrée standard : il n'apparaît ni dans `ps` ni dans `docker inspect`. La sortie ne contient que des nombres, des motifs et l'empreinte du fichier : elle se garde. Une coupure ? Relancer la même commande : ce qui est passé revient en `duplicate`.
+
+   ```sh
+   sed -n 's/^VALORANT_TOKEN=//p' secrets/collector.env | sudo docker compose run --rm -T valorant-import | tee imports/valorant-import-1.txt
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select count(*) filter (where seq > coalesce((select max(last_seq) from derived.cursors c join derived.generations g on g.id = c.generation and g.state = 'active' where c.kind = 'valorant.export_match'), 0)) from core.records where kind = 'valorant.export_match'" </dev/null   # à relancer jusqu'à 0
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select count(*) from derived.interpretation_errors" </dev/null   # 0
+   ```
+
+   Attendu : ≈ 2 625 parties lues, ≈ 36 `duplicate` (celles de HenrikDev), le reste en `accepted`, 0 `rejected`, et en principe 0 ignorée (une ligne sans identifiant, sans mode ou sans heure lisible le serait, avec son motif). Un `rejected` fait finir l'outil en erreur : ne pas continuer, me montrer les comptes. Une erreur d'interprétation (durée nulle ou de plus de 6 h) laisse la ligne au journal sans partie ni temps : me la signaler.
+
+5. Vérifier le critère **« réimporter ne donne que des `duplicate` »**, puis regarder une ancienne soirée de VALORANT dans la carte « Jeux » du jour (section « Riot » : parties sans agent ni carte, files au nom de HenrikDev ; le stand de tir compte dans le temps, jamais comme une partie) :
+
+   ```sh
+   sed -n 's/^VALORANT_TOKEN=//p' secrets/collector.env | sudo docker compose run --rm -T valorant-import | grep -E '^(accepted|duplicate|rejected)'   # 0, ≈ 2 625 moins les ignorées, 0
+   sudo docker compose run --rm -T admin coverage game.match </dev/null
+   ```
+
+6. Retirer le droit : il se redonne si un nouvel export doit passer.
+
+   ```sh
+   sudo docker compose run --rm -T admin revoke-kind valorant valorant.export_match </dev/null
+   ```
+
+7. Supprimer la copie du fichier : elle reste retéléchargeable dans l'export. `imports/valorant-import-1.txt` ne contient que des nombres et l'empreinte : le garder.
+
+   ```sh
+   rm -rf imports/valorant
+   exit
+   ```
+
+   Sur le Mac, effacer le fichier de l'export s'il n'est plus utile.
+
+**Retour arrière.** Le journal garde les lignes importées ; les retirer demande une purge, à ne décider que si elles n'auraient jamais dû entrer (par exemple si l'étape 2 avait été sautée et que des parties se retrouvaient en double). Revenir à une image d'avant : la migration ajoute un type que l'ancienne version ignore, rien n'est perdu.
 
 ## Vérifier les critères « Terminé quand »
 

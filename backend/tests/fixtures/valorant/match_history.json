@@ -1,0 +1,147 @@
+[
+ {
+  "game_end_time_utc": "2025-03-15 18:35:00",
+  "game_id": "07a96378-f98e-433f-bbc5-8dc745f4509f",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2025-03-15 18:00:00",
+  "game_type": "Ranked",
+  "realm_id": "eu",
+  "puuid": "SENSIBLE-PUUID",
+  "player_name": "SENSIBLE-NOM"
+ },
+ {
+  "game_end_time_utc": "2025-03-15 19:20:00",
+  "game_id": "47ccd004-2d70-4d32-a606-e05ba5133883",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "2025-03-15 18:40:00",
+  "game_type": "Unrated",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-03-15 17:55:00",
+  "game_id": "2c2d41fc-1436-43ad-9133-cc89c0601d5d",
+  "game_mode": "ShootingRange",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "2025-03-15 17:45:00",
+  "game_type": "Not Applicable",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-03-15 19:45:00",
+  "game_id": "b1b7b6a6-aa36-48a7-91cc-275892a9f2ea",
+  "game_mode": "Custom Game",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2025-03-15 19:30:00",
+  "game_type": "Not Applicable",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-03-16 10:09:30",
+  "game_id": "795c8c20-71d6-40d3-9ddf-1b40aae53893",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2025-03-16 10:00:00",
+  "game_type": "Deathmatch",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-03-16 11:12:00",
+  "game_id": "a255385f-07da-4068-9c3d-27675e08177e",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "2025-03-16 11:00:00",
+  "game_type": "Hurm",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-03-17 20:14:00",
+  "game_id": "cd797643-7056-41dc-b1b6-5f2fa3dd3cf6",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2025-03-17 20:00:00",
+  "game_type": "Spike Rush",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-03-17 20:36:00",
+  "game_id": "39c3b4bc-b536-4de0-9f00-f294e5245bcc",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "2025-03-17 20:20:00",
+  "game_type": "Swiftplay",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2024-12-20 21:18:00",
+  "game_id": "1ff8a7a0-ebc5-4eb7-a749-2bc6bf1e790d",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2024-12-20 21:00:00",
+  "game_type": "Ggteam",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2024-07-05 16:25:00",
+  "game_id": "b44b6ef4-e31d-4fd3-93bf-59abcebbf6e4",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "2024-07-05 16:00:00",
+  "game_type": "Onefa",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2023-12-24 15:08:00",
+  "game_id": "82eb746c-6db2-4441-9ea6-027ab98a021d",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2023-12-24 15:00:00",
+  "game_type": "Snowball",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-01-10 12:06:00",
+  "game_id": "6b8f67db-580b-420d-b23a-9f8f6458ab68",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "2025-01-10 12:00:00",
+  "game_type": "Skirmish2V2",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2021-06-01 09:20:00",
+  "game_id": "bb4fc74f-d39e-4277-b071-a020a30efa2a",
+  "game_mode": "New Player Experience",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2021-06-01 09:00:00",
+  "game_type": "Not Applicable",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2024-06-27 18:30:00",
+  "game_id": "a6cd3c17-79b4-4e88-a4ae-7d8bcc64dfb8",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2024-06-27 18:00:00",
+  "game_type": "Newmap",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-02-01 10:30:00",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Win",
+  "game_start_time_utc": "2025-02-01 10:00:00",
+  "game_type": "Unrated",
+  "realm_id": "eu"
+ },
+ {
+  "game_end_time_utc": "2025-02-02 10:30:00",
+  "game_id": "f3e1d2c4-5b6a-4789-8abc-def012345678",
+  "game_mode": "Matchmaking",
+  "game_outcome": "Loss",
+  "game_start_time_utc": "02/02/2025 10:00",
+  "game_type": "Unrated",
+  "realm_id": "eu"
+ }
+]
