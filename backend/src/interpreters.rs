@@ -259,6 +259,12 @@ pub static INTERPRETERS: &[Interpreter] = &[
         schema_version: 1,
         interpret: valorant_export_match,
     },
+    Interpreter {
+        kind: "listenbrainz.listen",
+        version: 1,
+        schema_version: 1,
+        interpret: listenbrainz_listen,
+    },
 ];
 
 /// Un café : un événement à l'heure de l'enveloppe. La charge utile, attendue vide, est ignorée.
@@ -445,13 +451,47 @@ fn lastfm_track_info(record: &Record) -> Result<Vec<Output>, InterpretError> {
     let Some(ms) = lastfm_duration_ms(info.get("duration")) else {
         return Ok(Vec::new());
     };
+    Ok(vec![Output::Event(track_duration(
+        record, artist, track, ms,
+    ))])
+}
+
+/// La durée d'un titre, en secondes à la milliseconde, sous la clé du titre tel que scrobblé : c'est
+/// elle qui relie la durée aux écoutes, quelle que soit la source.
+fn track_duration(record: &Record, artist: &str, track: &str, ms: u64) -> Event {
     let track_key = music::track_key(artist, track);
-    Ok(vec![Output::Event(Event {
+    Event {
         value: Some(format!("{}.{:03}", ms / 1000, ms % 1000)),
         details: json!({ "track_key": track_key }),
         items: vec![Item::single("track", track_key, track)],
         ..Event::at_envelope(record, "music.track_duration")
-    })])
+    }
+}
+
+/// Une écoute de ListenBrainz, telle que renvoyée par son API (sans le nom du compte). La date est
+/// celle de l'enveloppe. Un album vide ou absent n'est pas un album. La durée, quand le client de
+/// scrobble la donne (`duration_ms`, à défaut `duration` en secondes), donne en plus un
+/// `music.track_duration` sous la même clé de titre.
+fn listenbrainz_listen(record: &Record) -> Result<Vec<Output>, InterpretError> {
+    let metadata = record.payload.get("track_metadata");
+    let text = |field: &str| lastfm_name(metadata.and_then(|m| m.get(field)));
+    let artist =
+        text("artist_name").ok_or(InterpretError("listenbrainz.listen: missing artist"))?;
+    let track = text("track_name").ok_or(InterpretError("listenbrainz.listen: missing track"))?;
+    let album = text("release_name");
+    let info = metadata.and_then(|m| m.get("additional_info"));
+    let duration_ms = lastfm_duration_ms(info.and_then(|i| i.get("duration_ms"))).or_else(|| {
+        lastfm_duration_ms(info.and_then(|i| i.get("duration")))
+            .and_then(|seconds| seconds.checked_mul(1000))
+    });
+
+    let mut outputs = vec![Output::Event(attributed_listen(
+        record, artist, album, track, None,
+    ))];
+    if let Some(ms) = duration_ms {
+        outputs.push(Output::Event(track_duration(record, artist, track, ms)));
+    }
+    Ok(outputs)
 }
 
 /// Assez pour tout vrai nom, et assez court pour tenir dans l'index des éléments : une clé trop longue
@@ -2049,6 +2089,94 @@ mod tests {
         ] {
             assert!(lastfm_scrobble(&record(payload)).is_err());
         }
+    }
+
+    fn listenbrainz_payload(info: Value) -> Value {
+        json!({
+            "listened_at": 1796286107,
+            "inserted_at": 1796289122,
+            "recording_msid": "707b",
+            "track_metadata": {
+                "artist_name": "rob & JeanJass",
+                "track_name": "Pas souvent",
+                "release_name": "Pas souvent - Single",
+                "additional_info": info,
+            },
+        })
+    }
+
+    #[test]
+    fn a_listenbrainz_listen_is_a_listen_with_its_duration() {
+        let payload = listenbrainz_payload(json!({
+            "duration_ms": 150250, "submission_client": "FastScrobbler"
+        }));
+        let outputs = listenbrainz_listen(&record(payload)).unwrap();
+        assert_eq!(outputs.len(), 2);
+        let scrobble = single_event(
+            lastfm_scrobble(&record(json!({
+                "artist": {"#text": "rob & JeanJass"},
+                "name": "Pas souvent",
+                "album": {"#text": "Pas souvent - Single"},
+            })))
+            .unwrap(),
+        );
+        let [Output::Event(listen), Output::Event(duration)] = &outputs[..] else {
+            panic!("deux événements attendus");
+        };
+        assert_eq!(listen.metric, "music.listen");
+        assert_eq!(listen.details, scrobble.details);
+        assert_eq!(listen.items, scrobble.items);
+        assert_eq!(listen.details["artists"].as_array().unwrap().len(), 2);
+        assert_eq!(duration.metric, "music.track_duration");
+        assert_eq!(duration.value.as_deref(), Some("150.250"));
+        assert_eq!(
+            duration.details["track_key"],
+            music::track_key("rob & JeanJass", "Pas souvent")
+        );
+    }
+
+    #[test]
+    fn a_listenbrainz_duration_in_seconds_is_accepted() {
+        let outputs =
+            listenbrainz_listen(&record(listenbrainz_payload(json!({"duration": 200})))).unwrap();
+        let Some(Output::Event(duration)) = outputs.get(1) else {
+            panic!("une durée attendue");
+        };
+        assert_eq!(duration.value.as_deref(), Some("200.000"));
+    }
+
+    #[test]
+    fn a_listenbrainz_listen_without_duration_is_still_a_listen() {
+        let mut without_info = listenbrainz_payload(json!({}));
+        without_info["track_metadata"]
+            .as_object_mut()
+            .unwrap()
+            .remove("additional_info");
+        for payload in [
+            without_info,
+            listenbrainz_payload(json!({"duration_ms": 0})),
+        ] {
+            let event = single_event(listenbrainz_listen(&record(payload)).unwrap());
+            assert_eq!(event.metric, "music.listen");
+            assert!(event.details.get("played_ms").is_none());
+        }
+    }
+
+    #[test]
+    fn a_listenbrainz_listen_needs_an_artist_and_a_track() {
+        for field in ["artist_name", "track_name"] {
+            let mut absent = listenbrainz_payload(json!({}));
+            absent["track_metadata"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            let mut empty = listenbrainz_payload(json!({}));
+            empty["track_metadata"][field] = json!("  ");
+            for payload in [absent, empty] {
+                assert!(listenbrainz_listen(&record(payload)).is_err());
+            }
+        }
+        assert!(listenbrainz_listen(&record(json!({}))).is_err());
     }
 
     #[test]
