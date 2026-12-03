@@ -12,7 +12,8 @@ use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-const LASTFM_PAUSE: Duration = Duration::from_millis(250);
+/// Entre deux pages de ListenBrainz.
+const LISTENBRAINZ_PAUSE: Duration = Duration::from_millis(250);
 /// Garmin n'annonce aucune limite : une seconde entre deux appels, le rattrapage reste de quelques minutes.
 const GARMIN_PAUSE: Duration = Duration::from_secs(1);
 /// Tant qu'un accord YouTube est attendu : le code reçu par la web app s'échange dans la minute.
@@ -52,21 +53,23 @@ enum Command {
         #[arg(long, env = "PRIVACY_ZONES", hide_env_values = true)]
         privacy_zones: Option<String>,
     },
-    /// Interroge Last.fm, Garmin, YouTube, Steam et GitHub, chacun si sa clé est fournie, et envoie à
+    /// Interroge ListenBrainz, Garmin, YouTube, Steam et GitHub, chacun si sa clé est fournie, et envoie à
     /// l'API d'ingestion, sans jamais connaître la base. Chaque connecteur a son token, son état et ses
     /// nouveaux essais
     Collect {
-        #[arg(long, env = "LASTFM_API_KEY", hide_env_values = true)]
-        lastfm_api_key: Option<String>,
-        #[arg(long, env = "LASTFM_USER", hide_env_values = true)]
-        lastfm_user: Option<String>,
-        /// Le token de la source Last.fm
-        #[arg(long, env = "COLLECTOR_TOKEN", hide_env_values = true)]
-        token: Option<String>,
-        #[arg(long, env = "LASTFM_API_URL", default_value = collector::DEFAULT_LASTFM_URL)]
-        lastfm_url: String,
-        #[arg(long, env = "COLLECT_INTERVAL_SECONDS", default_value_t = 300)]
-        interval_seconds: u64,
+        /// Le nom du compte ListenBrainz : active le connecteur
+        #[arg(long, env = "LISTENBRAINZ_USER", hide_env_values = true)]
+        listenbrainz_user: Option<String>,
+        /// Le token de la source ListenBrainz
+        #[arg(long, env = "LISTENBRAINZ_INGEST_TOKEN", hide_env_values = true)]
+        listenbrainz_ingest_token: Option<String>,
+        /// Le token utilisateur de ListenBrainz, facultatif : il n'élargit que les limites d'appels
+        #[arg(long, env = "LISTENBRAINZ_API_TOKEN", hide_env_values = true)]
+        listenbrainz_api_token: Option<String>,
+        #[arg(long, env = "LISTENBRAINZ_API_URL", default_value = collector::listenbrainz::DEFAULT_LISTENBRAINZ_URL)]
+        listenbrainz_url: String,
+        #[arg(long, env = "LISTENBRAINZ_INTERVAL_SECONDS", default_value_t = 300)]
+        listenbrainz_interval_seconds: u64,
         /// La clé de l'API personnelle de Garmin, créée dans Garmin Connect
         #[arg(long, env = "GARMIN_API_KEY", hide_env_values = true)]
         garmin_api_key: Option<String>,
@@ -253,7 +256,7 @@ enum AdminCommand {
     RetryErrors,
     /// Affiche, source par source, le nombre et les dates des événements d'une métrique
     Coverage { metric: String },
-    /// Une source fait foi pour une métrique à partir d'une date ; rien n'est effacé
+    /// La source fait foi à partir de cette date ; la plage précédente s'arrête là, rien n'est effacé
     SetPrecedence {
         metric: String,
         source: String,
@@ -281,11 +284,11 @@ async fn main() -> Result<()> {
             .await
         }
         Command::Collect {
-            lastfm_api_key,
-            lastfm_user,
-            token,
-            lastfm_url,
-            interval_seconds,
+            listenbrainz_user,
+            listenbrainz_ingest_token,
+            listenbrainz_api_token,
+            listenbrainz_url,
+            listenbrainz_interval_seconds,
             garmin_api_key,
             garmin_token,
             garmin_url,
@@ -330,21 +333,21 @@ async fn main() -> Result<()> {
         } => {
             let ingest_url = ingest_url.trim_end_matches('/').to_owned();
             let set = |value: Option<String>| value.filter(|v| !v.is_empty());
-            let lastfm = match (set(lastfm_api_key), set(lastfm_user), set(token)) {
-                (None, None, None) => None,
-                (Some(api_key), Some(user), Some(token)) => Some(collector::Config {
-                    lastfm_url,
-                    api_key,
-                    user,
+            let listenbrainz = match (set(listenbrainz_user), set(listenbrainz_ingest_token)) {
+                (None, None) => None,
+                (Some(user), Some(token)) => Some(collector::listenbrainz::Config {
                     ingest_url: ingest_url.clone(),
                     token,
+                    user,
+                    api_token: set(listenbrainz_api_token),
+                    url: listenbrainz_url,
+                    interval: Duration::from_secs(listenbrainz_interval_seconds),
                     state_dir: state_dir.clone(),
-                    interval: Duration::from_secs(interval_seconds),
-                    pause: LASTFM_PAUSE,
+                    pause: LISTENBRAINZ_PAUSE,
                 }),
-                _ => {
-                    bail!("Last.fm demande LASTFM_API_KEY, LASTFM_USER et COLLECTOR_TOKEN ensemble")
-                }
+                _ => bail!(
+                    "ListenBrainz demande LISTENBRAINZ_USER et LISTENBRAINZ_INGEST_TOKEN ensemble"
+                ),
             };
             let key_expires_at = set(garmin_key_expires_on)
                 .map(|text| {
@@ -484,7 +487,7 @@ async fn main() -> Result<()> {
                 }),
                 _ => bail!("GitHub demande GITHUB_API_TOKEN et GITHUB_INGEST_TOKEN ensemble"),
             };
-            if lastfm.is_none()
+            if listenbrainz.is_none()
                 && garmin.is_none()
                 && youtube.is_none()
                 && steam.is_none()
@@ -493,12 +496,13 @@ async fn main() -> Result<()> {
                 && valorant.is_none()
             {
                 bail!(
-                    "aucun connecteur : LASTFM_API_KEY (Last.fm), GARMIN_API_KEY (Garmin), \
+                    "aucun connecteur : LISTENBRAINZ_USER (ListenBrainz), \
+                     GARMIN_API_KEY (Garmin), \
                      YOUTUBE_CLIENT_ID (YouTube), STEAM_API_KEY (Steam), GITHUB_API_TOKEN \
                      (GitHub), RIOT_LOL_API_KEY (Riot) ou HENRIK_API_KEY (VALORANT) est requis"
                 );
             }
-            collect(lastfm, garmin, youtube, steam, github, riot, valorant).await
+            collect(listenbrainz, garmin, youtube, steam, github, riot, valorant).await
         }
         Command::ImportApple {
             archive,
@@ -521,7 +525,7 @@ async fn main() -> Result<()> {
 /// Même à `RUST_LOG=trace`, les bibliothèques HTTP se taisent : elles citeraient l'URL, donc la clé.
 /// Un connecteur par tâche : la panne de l'un n'arrête jamais l'autre.
 async fn collect(
-    lastfm: Option<collector::Config>,
+    listenbrainz: Option<collector::listenbrainz::Config>,
     garmin: Option<collector::garmin::Config>,
     youtube: Option<collector::youtube::Config>,
     steam: Option<collector::steam::Config>,
@@ -547,8 +551,8 @@ async fn collect(
         .init();
     let (stop, stopped) = watch::channel(false);
     let mut workers = Vec::new();
-    if let Some(config) = lastfm {
-        let connector = collector::Collector::new(config)?;
+    if let Some(config) = listenbrainz {
+        let connector = collector::listenbrainz::Collector::new(config)?;
         workers.push(tokio::spawn(connector.run(stopped.clone())));
     }
     if let Some(config) = garmin {

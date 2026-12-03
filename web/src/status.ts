@@ -25,9 +25,9 @@ const DAY_MS = 86_400_000
 const EXPORT_STALE_MS = 2 * DAY_MS
 const NBSP = ' '
 
-// Un remplacement de token crée une nouvelle source : `garmin-2`, `lastfm-2`.
+// Un remplacement de token crée une nouvelle source : `garmin-2`, `listenbrainz-2`.
 const isGarmin = (name: string) => /^garmin\b/.test(name)
-const isLastfm = (name: string) => /^lastfm\b/.test(name)
+const isListenbrainz = (name: string) => /^listenbrainz\b/.test(name)
 const isYoutube = (name: string) => /^youtube\b/.test(name)
 const isTwitch = (name: string) => /^twitch\b/.test(name)
 const isSteam = (name: string) => /^steam\b/.test(name)
@@ -203,7 +203,7 @@ const GITHUB_NOTE = "Rien n'est perdu : la passe suivante relit les 30 derniers 
 
 /** La variable de la clé, par connecteur. */
 const KEY_VARIABLE: [RegExp, string][] = [
-  [/^lastfm\b/, 'LASTFM_API_KEY'],
+  [/^listenbrainz\b/, 'LISTENBRAINZ_USER'],
   [/^steam\b/, 'STEAM_API_KEY'],
   [/^valorant\b/, 'HENRIK_API_KEY'],
 ]
@@ -237,6 +237,16 @@ function keyRejected(name: string): Guidance {
   }
   const variable = KEY_VARIABLE.find(([pattern]) => pattern.test(name))?.[1]
   if (isRiot(name)) return RIOT_KEY
+  if (isListenbrainz(name)) {
+    return {
+      title: 'ListenBrainz ne reconnaît pas le compte ou refuse le token.',
+      steps: [
+        `Sur le NAS, dans \`secrets/collector.env\`, vérifie \`${variable}\` et \`LISTENBRAINZ_API_TOKEN\` (listenbrainz.org/settings).`,
+        RESTART,
+      ],
+      note: "Rien n'est perdu : ListenBrainz garde les écoutes, et la passe suivante reprend depuis la dernière reçue.",
+    }
+  }
   if (isValorant(name)) {
     return {
       title: 'HenrikDev refuse la clé du collecteur : elle a été révoquée, ou a changé.',
@@ -383,6 +393,13 @@ function byReason(source: SourceStatus, reason: ReportedStatus['reason'], now: n
           note: `Le collecteur reprend seul à la passe suivante. ${VALORANT_WINDOW}`,
         }
       }
+      if (isListenbrainz(source.name)) {
+        return {
+          title: "ListenBrainz limite les appels pour l'instant.",
+          steps: [],
+          note: "Le collecteur attend seul le délai annoncé par ListenBrainz, puis reprend. Rien à faire, sauf si cela dure plus d'un jour.",
+        }
+      }
       if (isGithub(source.name)) {
         return {
           title: "GitHub limite les appels pour l'heure en cours (5 000 points par heure).",
@@ -462,8 +479,8 @@ function silence(source: SourceStatus): Guidance {
       note: "Firefox simplement fermé ? Rien n'est perdu : ce qu'il n'a pas pu envoyer part à sa réouverture.",
     }
   }
-  const service = isLastfm(source.name)
-    ? 'avec Last.fm '
+  const service = isListenbrainz(source.name)
+    ? 'avec ListenBrainz '
     : isSteam(source.name)
       ? 'avec Steam '
       : isGithub(source.name)
@@ -595,8 +612,8 @@ export function sourceCard(source: SourceStatus, now: number): Card {
 
   let hint: string | null = null
   const listen = source.metrics.find((metric) => metric.metric === 'music.listen')
-  if (state === 'ok' && isLastfm(source.name) && listen && now - Date.parse(listen.last_at) > LISTEN_FRESHNESS_MS) {
-    hint = 'Aucune écoute depuis plus de 3 jours. Pause musicale, ou scrobbler arrêté ? Ouvre-le sur le téléphone et vérifie que Last.fm reçoit tes écoutes.'
+  if (state === 'ok' && isListenbrainz(source.name) && listen && now - Date.parse(listen.last_at) > LISTEN_FRESHNESS_MS) {
+    hint = 'Aucune écoute depuis plus de 3 jours. Pause musicale, ou scrobbler arrêté ? Ouvre FastScrobbler sur le téléphone et vérifie que ListenBrainz reçoit tes écoutes.'
   }
 
   return {

@@ -1960,7 +1960,7 @@ async fn logs_never_cite_a_secret_a_title_nor_an_id() {
     }
     assert!(
         !bench.state_dir.join("state.json").exists(),
-        "Last.fm n'est pas configuré"
+        "aucun autre connecteur n'écrit d'état"
     );
 }
 

@@ -1549,7 +1549,7 @@ async fn logs_never_cite_the_token_the_account_a_repository_or_a_title() {
     assert!(bench.state_path().exists());
     assert!(
         !bench.state_dir.join("state.json").exists(),
-        "Last.fm n'est pas configuré"
+        "aucun autre connecteur n'écrit d'état"
     );
     let state = std::fs::read_to_string(bench.state_path()).unwrap();
     for secret in [PAT, LOGIN, VIEWER, ORG, "sentinelle"] {

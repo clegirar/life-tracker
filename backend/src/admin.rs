@@ -225,8 +225,10 @@ pub async fn coverage(pool: &PgPool, metric: &str) -> Result<Vec<SourceCoverage>
 
 /// `source` fait foi pour `metric` à partir de `from` (voir la réconciliation dans l'architecture). Sans
 /// date, sa première donnée : refusé si cette donnée est isolée, car elle ferait disparaître tout ce
-/// qu'une autre source sait de la période. Remplace la priorité déclarée pour cette métrique, sans
-/// toucher au journal ni aux événements : les vues suivent à la prochaine lecture. Renvoie la date.
+/// qu'une autre source sait de la période. Enchaîne les plages : celle qui contient `from` s'arrête là
+/// (une plage qui commence à `from` est remplacée), et celles d'avant restent. Refusé si une plage
+/// commence après `from`, pour ne jamais en écraser une. Sans toucher au journal ni aux événements :
+/// les vues suivent à la prochaine lecture. Renvoie la date.
 pub async fn set_precedence(
     pool: &PgPool,
     metric: &str,
@@ -253,9 +255,32 @@ pub async fn set_precedence(
         }
     };
     let mut tx = pool.begin().await?;
+    let later = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM core.source_precedence
+             WHERE metric = $1 AND lower(valid_during) > $2) AS "later!""#,
+        metric,
+        from,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if later {
+        bail!("une priorité de {metric} commence après {from} : rien n'est changé");
+    }
     sqlx::query!(
-        "DELETE FROM core.source_precedence WHERE metric = $1",
-        metric
+        "DELETE FROM core.source_precedence WHERE metric = $1 AND lower(valid_during) = $2",
+        metric,
+        from,
+    )
+    .execute(&mut *tx)
+    .await?;
+    // La plage en cours s'arrête où la nouvelle commence : les deux se touchent sans se chevaucher.
+    sqlx::query!(
+        "UPDATE core.source_precedence
+         SET valid_during = tstzrange(lower(valid_during), $2::timestamptz, '[)')
+         WHERE metric = $1 AND valid_during @> $2::timestamptz",
+        metric,
+        from,
     )
     .execute(&mut *tx)
     .await?;

@@ -13,6 +13,7 @@ const backendUrl = process.env.LT_MCP_TEST_BACKEND_URL;
 const serviceToken = process.env.LT_MCP_TEST_SERVICE_TOKEN ?? '';
 const iosToken = process.env.LT_MCP_TEST_IOS_TOKEN ?? '';
 const lastfmToken = process.env.LT_MCP_TEST_LASTFM_TOKEN ?? '';
+const listenbrainzToken = process.env.LT_MCP_TEST_LISTENBRAINZ_TOKEN ?? '';
 const garminToken = process.env.LT_MCP_TEST_GARMIN_TOKEN ?? '';
 const twitchToken = process.env.LT_MCP_TEST_TWITCH_TOKEN ?? '';
 const steamToken = process.env.LT_MCP_TEST_STEAM_TOKEN ?? '';
@@ -47,6 +48,24 @@ function scrobble(at: string, artist: string, track: string, album: string) {
     schema_version: 1,
     occurred_at: at,
     payload: { artist: { mbid: '', '#text': artist }, album: { mbid: '', '#text': album }, name: track, date: { uts: '0' } },
+  };
+}
+
+// Une écoute ListenBrainz, telle que la renvoie l'API (sans nom d'utilisateur) ; `at` en RFC 3339 UTC.
+function listen(at: string, artist: string, track: string, album: string, durationMs: number) {
+  const listenedAt = Math.floor(Date.parse(at) / 1000);
+  const msid = `00000000-0000-4000-8000-${String(listenedAt).padStart(12, '0')}`;
+  return {
+    key: `${listenedAt}:${msid}`,
+    kind: 'listenbrainz.listen',
+    schema_version: 1,
+    occurred_at: at,
+    payload: {
+      listened_at: listenedAt,
+      inserted_at: listenedAt + 60,
+      recording_msid: msid,
+      track_metadata: { artist_name: artist, track_name: track, release_name: album, additional_info: { duration_ms: durationMs } },
+    },
   };
 }
 
@@ -235,8 +254,8 @@ async function settled(): Promise<void> {
     const events = (name: string) => body.metrics.find((m) => m.metric === name)?.events ?? 0;
     if (
       events('coffee') === 4 &&
-      events('music.listen') === 5 &&
-      events('music.track_duration') === 1 &&
+      events('music.listen') === 7 &&
+      events('music.track_duration') === 3 &&
       events('workout') === 1 &&
       events('workout.track') === 1 &&
       events('sleep') === 1 &&
@@ -292,6 +311,11 @@ describe('de bout en bout, contre le vrai backend', { skip }, () => {
         occurred_at: '2026-10-12T18:01:00Z',
         payload: { artist: 'Daft Punk', track: 'Veridis Quo', info: { track: { duration: '345000' } } },
       },
+    ]);
+    // Un jour sans autre écoute : deux écoutes d'un titre de 200 s, à 20 h 00 et 20 h 30 à Paris.
+    await ingest(listenbrainzToken, [
+      listen('2026-11-20T19:00:00Z', 'Air', 'La Femme d’Argent', 'Moon Safari', 200_000),
+      listen('2026-11-20T19:30:00Z', 'Air', 'La Femme d’Argent', 'Moon Safari', 200_000),
     ]);
     await ingest(garminToken, GARMIN);
     await ingest(twitchToken, TWITCH);
@@ -407,6 +431,23 @@ describe('de bout en bout, contre le vrai backend', { skip }, () => {
     const completeness = await call('completeness', { from: '2026-10-01', to: '2026-10-31' });
     const coffee = (completeness.metrics as { metric: string; days_without_data: string[] }[]).find((m) => m.metric === 'coffee');
     assert.deepEqual(coffee?.days_without_data, ['2026-10-01..2026-10-11']);
+  });
+
+  test('listenbrainz listens are ordinary listens', async () => {
+    const list = await call('occurrences', { metric: 'music.listen', from: '2026-11-20', to: '2026-11-20' });
+    const occurrences = list.occurrences as { local: string; items: Record<string, string> }[];
+    assert.deepEqual(occurrences.map((o) => [o.local, o.items.artist]), [
+      ['2026-11-20 20:00', 'Air'],
+      ['2026-11-20 20:30', 'Air'],
+    ]);
+    // 2 × 200 s = 400 s (6 min 40), arrondis à 7 minutes par l'API ; aucune durée inconnue.
+    const duration = await call('cumulative_duration', { metric: 'music.listen', from: '2026-11-20', to: '2026-11-20', group: 'day' });
+    assert.equal(duration.total_minutes, 7);
+    assert.equal(duration.events_without_duration, 0);
+    const top = await call('top', { metric: 'music.listen', level: 'artist', from: '2026-11-20', to: '2026-11-20' });
+    const first = (top.items as { name: string; occurrences: number }[])[0];
+    assert.equal(first?.name, 'Air');
+    assert.equal(first?.occurrences, 2);
   });
 
   test('combien d’artistes uniques : une écoute à trois artistes en compte trois', async () => {

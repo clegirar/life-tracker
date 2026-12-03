@@ -1667,7 +1667,7 @@ async fn logs_never_cite_the_key_the_token_a_place_or_a_coordinate() {
     assert!(bench.state_dir.join("garmin-state.json").exists());
     assert!(
         !bench.state_dir.join("state.json").exists(),
-        "Last.fm n'est pas configuré"
+        "aucun autre connecteur n'écrit d'état"
     );
     let state = std::fs::read_to_string(bench.state_dir.join("garmin-state.json")).unwrap();
     assert!(

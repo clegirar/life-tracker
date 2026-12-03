@@ -63,6 +63,8 @@ admin grant-kind ios coffee.cup
 LT_MCP_TEST_LASTFM_TOKEN="$(admin create-source lastfm --silence-threshold "6 hours")"
 admin grant-kind lastfm lastfm.scrobble
 admin grant-kind lastfm lastfm.track_info
+LT_MCP_TEST_LISTENBRAINZ_TOKEN="$(admin create-source listenbrainz --silence-threshold "6 hours" --label "ListenBrainz")"
+admin grant-kind listenbrainz listenbrainz.listen
 LT_MCP_TEST_GARMIN_TOKEN="$(admin create-source garmin --silence-threshold "12 hours")"
 for kind in garmin.daily_summary garmin.sleep garmin.activity garmin.activity_track record.cancel; do
   admin grant-kind garmin "$kind"
@@ -84,7 +86,7 @@ admin grant-kind valorant valorant.match
 LT_MCP_TEST_IPHONE_TOKEN="$(admin create-source iphone --silence-threshold "2 days" --label "Position (iPhone)")"
 admin grant-kind iphone overland.location
 admin grant-kind iphone overland.visit
-export LT_MCP_TEST_SERVICE_TOKEN LT_MCP_TEST_IOS_TOKEN LT_MCP_TEST_LASTFM_TOKEN LT_MCP_TEST_GARMIN_TOKEN LT_MCP_TEST_TWITCH_TOKEN LT_MCP_TEST_STEAM_TOKEN LT_MCP_TEST_GITHUB_TOKEN LT_MCP_TEST_IPHONE_TOKEN LT_MCP_TEST_RIOT_TOKEN LT_MCP_TEST_VALORANT_TOKEN
+export LT_MCP_TEST_SERVICE_TOKEN LT_MCP_TEST_IOS_TOKEN LT_MCP_TEST_LASTFM_TOKEN LT_MCP_TEST_LISTENBRAINZ_TOKEN LT_MCP_TEST_GARMIN_TOKEN LT_MCP_TEST_TWITCH_TOKEN LT_MCP_TEST_STEAM_TOKEN LT_MCP_TEST_GITHUB_TOKEN LT_MCP_TEST_IPHONE_TOKEN LT_MCP_TEST_RIOT_TOKEN LT_MCP_TEST_VALORANT_TOKEN
 
 API_PORT="$(free_port)"
 # Une zone de confidentialité fictive, centrée sur le départ de la séance du jeu de données (et sur
@@ -109,14 +111,14 @@ rm -f "$OUT"
 [ "$status" = 0 ] || exit "$status"
 [ "$none_skipped" = 1 ] || { echo "ÉCHEC : des tests ont été sautés" >&2; exit 1; }
 
-echo "▶ Aucun appel MCP n'a écrit : le journal ne contient que le jeu de données (4 cafés, 6 Last.fm, 4 Garmin, 5 Twitch, 3 Steam, 6 GitHub, 3 Overland, 4 Riot, 1 VALORANT)"
+echo "▶ Aucun appel MCP n'a écrit : le journal ne contient que le jeu de données (4 cafés, 6 Last.fm, 2 ListenBrainz, 4 Garmin, 5 Twitch, 3 Steam, 6 GitHub, 3 Overland, 4 Riot, 1 VALORANT)"
 records="$(docker exec "$C" psql -U postgres -d tracker -Atc 'select count(*) from core.records')"
-[ "$records" = 36 ] || { echo "ÉCHEC : $records enregistrements au journal" >&2; exit 1; }
+[ "$records" = 38 ] || { echo "ÉCHEC : $records enregistrements au journal" >&2; exit 1; }
 
 echo "▶ Les logs du backend ne contiennent aucun jeton"
 # Les heures des logs (« 21:27:55.432… ») contiennent parfois les chiffres des coordonnées
 # cherchées (« 5.432 ») : on les retire avant de chercher.
-if sed -E 's/[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?//g' "$LOG" | grep -qF -e "$LT_MCP_TEST_SERVICE_TOKEN" -e "$LT_MCP_TEST_IOS_TOKEN" -e "$LT_MCP_TEST_LASTFM_TOKEN" -e "$LT_MCP_TEST_GARMIN_TOKEN" -e "$LT_MCP_TEST_TWITCH_TOKEN" -e "$LT_MCP_TEST_STEAM_TOKEN" -e "$LT_MCP_TEST_GITHUB_TOKEN" -e "$LT_MCP_TEST_IPHONE_TOKEN" -e "$LT_MCP_TEST_RIOT_TOKEN" -e "$LT_MCP_TEST_VALORANT_TOKEN" -e "Champion Fictif" -e "Agent Fictif" -e "Carte Fictive" -e "depot-fictif" -e "Commit secret fictif" -e "Jeu Fictif" -e "Succès fictif" -e "Veridis" -e "Ville Fictive" -e "43.21" -e "5.432"; then
+if sed -E 's/[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?//g' "$LOG" | grep -qF -e "$LT_MCP_TEST_SERVICE_TOKEN" -e "$LT_MCP_TEST_IOS_TOKEN" -e "$LT_MCP_TEST_LASTFM_TOKEN" -e "$LT_MCP_TEST_LISTENBRAINZ_TOKEN" -e "$LT_MCP_TEST_GARMIN_TOKEN" -e "$LT_MCP_TEST_TWITCH_TOKEN" -e "$LT_MCP_TEST_STEAM_TOKEN" -e "$LT_MCP_TEST_GITHUB_TOKEN" -e "$LT_MCP_TEST_IPHONE_TOKEN" -e "$LT_MCP_TEST_RIOT_TOKEN" -e "$LT_MCP_TEST_VALORANT_TOKEN" -e "Champion Fictif" -e "Agent Fictif" -e "Carte Fictive" -e "depot-fictif" -e "Commit secret fictif" -e "Jeu Fictif" -e "Succès fictif" -e "Veridis" -e "Ville Fictive" -e "43.21" -e "5.432"; then
   echo "ÉCHEC : secret ou donnée dans les logs" >&2
   exit 1
 fi

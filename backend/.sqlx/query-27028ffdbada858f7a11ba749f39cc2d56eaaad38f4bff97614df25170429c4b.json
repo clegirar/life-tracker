@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM core.source_precedence\n             WHERE metric = $1 AND lower(valid_during) > $2) AS \"later!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "later!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "27028ffdbada858f7a11ba749f39cc2d56eaaad38f4bff97614df25170429c4b"
+}

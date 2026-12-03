@@ -15,6 +15,7 @@ Le [POC](poc.md) est validé depuis le 4 nov. 2026. Chaque chantier a sa section
 | Déplacements (iPhone, Overland) | Backend et web app construits le 7 nov. 2026 (branche `feat/position-iphone`) ; restent la mise en service et une vraie journée |
 | GitHub | En production depuis le 8 nov. 2026 (v0.15.0), vérifié le même jour ; restent la carte d'état avec un token refusé et un commit poussé tard |
 | Riot (LoL, TFT, VALORANT) | Backend construit le 12 nov. 2026 (branche `feat/riot`) ; restent la web app et le MCP, puis la mise en service |
+| ListenBrainz (musique, à la place de Last.fm) | Construit le 3 déc. 2026 (branche `feat/listenbrainz`) ; restent la mise en service et les vérifications en production |
 | Twitch : import de l'historique (export RGPD) | À faire, quand je le demanderai (l'export est demandé à Twitch) |
 | Ouvrir la web app sur Internet | À faire, quand je le demanderai |
 
@@ -378,6 +379,75 @@ Ouvert le 12 nov. 2026, à ma demande. Je joue souvent à League of Legends, Tea
 - `admin rebuild` ne donne aucune différence.
 - Aucune clé, aucun Riot ID, champion, agent ni nom de carte dans le dépôt ou dans les logs.
 - La carte est vérifiée aux largeurs iPhone et Mac, en clair et en sombre.
+
+## ListenBrainz
+
+Ouvert le 3 déc. 2026, à ma demande. Depuis le 1er déc. 2026, Last.fm exige un abonnement Pro du propriétaire de la clé pour toute lecture par l'API (`403`, erreur `33` « Pro Required ») ; l'envoi des écoutes reste gratuit. Le connecteur Last.fm ne reçoit plus rien depuis le 1er déc. à 12 h 14 (heure de Paris). Les écoutes doivent continuer d'arriver dans le life tracker, sans abonnement : par ListenBrainz (MetaBrainz, gratuit, API publique), où FastScrobbler envoie mes écoutes en plus de Last.fm depuis le 3 déc. 2026. Rien ne change pour la lecture : mêmes écoutes `music.listen`, mêmes clés, mêmes découvertes, minutes d'écoute, calendrier et MCP.
+
+**Mes choix.**
+
+- ListenBrainz, alimenté par FastScrobbler (déjà mon scrobbler), qui envoie aussi à Last.fm : mon profil Last.fm continue de se remplir.
+- **Last.fm est coupé** : variables `LASTFM_*` retirées de `collector.env`, source `lastfm` révoquée. Ses écoutes et ses durées restent au journal et dans les vues. Si je prends un jour le Pro, on recrée une source.
+- Le trou du 1er au 3 déc. 2026 (sur Last.fm seulement) est hors de ce chantier : un nouvel export Apple le comblera, à décider à part.
+
+**Essai, le 3 déc. 2026** (`curl` sur l'API publique, structure seulement) : `GET https://api.listenbrainz.org/1/user/{user}/listens?count=1` répond sans token. Une écoute : `listened_at` et `inserted_at` (secondes UTC), `recording_msid`, `user_name`, et `track_metadata` : `artist_name`, `track_name`, `release_name`, `additional_info` (`duration_ms`, `release_artist_name`, `submission_client` « FastScrobbler », `submission_client_version`). **FastScrobbler envoie la durée du titre**, donc aucun enrichissement à demander. **Une écoute arrive en retard** : jouée à 9 h 01, enregistrée à 9 h 52. Une écoute « en cours » (*playing now*) n'est pas dans cette liste.
+
+**Accès.** Un connecteur `collector::listenbrainz` dans le collecteur, avec sa source `listenbrainz`, toutes les 5 min, comme Last.fm. `GET /1/user/{user}/listens`, `min_ts` et `max_ts` sur `listened_at`, plus récentes d'abord. Le token utilisateur de ListenBrainz (`Authorization: Token …`) est facultatif et n'élargit que les limites d'appels ; il n'expire pas. Limites annoncées par les en-têtes `X-RateLimit-Remaining` et `X-RateLimit-Reset-In`, `429` au-delà.
+
+**Journal.** Un nouveau type `listenbrainz.listen` (v1), l'écoute telle que renvoyée, sans `user_name` ni `user_id` (mon choix : le compte est dans la configuration, pas dans chaque écoute). Clé : `<listened_at>:<recording_msid>`, l'identité d'une écoute chez ListenBrainz, donc `duplicate` à toute relecture, même après la perte de l'état. Date de l'enveloppe : `listened_at`.
+
+**Interprète** `listenbrainz_listen`, sans mémoire :
+
+- une écoute `music.listen` par `attributed_listen` (artiste `artist_name`, album `release_name`, titre `track_name`, sans `played_ms` : la durée du titre n'est pas le temps écouté), donc mêmes crédits et mêmes clés que Last.fm et l'export Apple ;
+- si `additional_info.duration_ms` (ou `duration`, en secondes, que d'autres clients envoient) est un entier positif, une durée `music.track_duration` pour la clé du titre, comme `lastfm.track_info` : la vue des minutes prend déjà la plus récente par titre. Sans durée, celle déjà connue du titre (Last.fm, Apple) s'applique ;
+- sans artiste ni titre lisible : erreur d'interprétation, comme Last.fm.
+
+**Connecteur.** Premier passage : tout l'historique du compte (quelques écoutes). Ensuite, à chaque passage, la fenêtre depuis le curseur moins 48 h, pour rattraper les écoutes enregistrées en retard, page par page vers le passé (`max_ts` = la plus ancienne vue), envoyée par lots. État `listenbrainz-state.json` (le curseur). Signal de vie après un appel réussi ; `last_collected_at` au dernier passage réussi. Correspondance de l'état : utilisateur inconnu (`404`) ou token refusé (`401`) en `action_required`/`key_rejected` ; `429` en `rate_limited`, en respectant le délai ; le reste en `service_unavailable` ; ingestion en `ingest_failed`. Logs : des nombres seulement, jamais un nom d'utilisateur, un artiste ni un titre.
+
+**Configuration.** Le connecteur s'active avec `LISTENBRAINZ_USER`, et demande `LISTENBRAINZ_INGEST_TOKEN` (le token de la source `listenbrainz` ; pas `LISTENBRAINZ_TOKEN`, qu'on confondrait avec celui de ListenBrainz). Facultatifs : `LISTENBRAINZ_API_TOKEN` (le token utilisateur), `LISTENBRAINZ_INTERVAL_SECONDS` (300) et, pour les tests, `LISTENBRAINZ_API_URL`. Contrôle de santé du collecteur : `listenbrainz-state.json` frais si `LISTENBRAINZ_USER` est fourni.
+
+**Last.fm, côté code** (mon choix) : le connecteur `collector::lastfm`, ses variables et son contrôle de santé sont retirés ; les types `lastfm.*` et leurs interprètes restent, puisque le journal les garde et qu'un `rebuild` les relit. Le retour au Pro se ferait par l'historique git.
+
+**Priorité.** ListenBrainz fait foi sur `music.listen` à partir de sa première écoute. Jusqu'au 3 déc. 2026, `admin set-precedence` effaçait toutes les plages de la métrique avant d'écrire la sienne, ouverte : il aurait effacé celle de Last.fm, qui cache les écoutes de l'export Apple sur sa période (doubles comptes, découvertes et minutes faussées) ; et sans rien faire, la plage ouverte de Last.fm cacherait toutes les écoutes de ListenBrainz. **`set-precedence` enchaîne donc désormais les plages** (mon choix) : la plage qui contient `--from` est fermée à cette date, les plages antérieures restent, la nouvelle commence là ; une plage qui commencerait après `--from` est refusée plutôt qu'écrasée. Sur le NAS : `admin set-precedence music.listen listenbrainz` (sans date : sa première écoute, le 3 déc.), d'où Last.fm jusqu'au 3 déc., puis ListenBrainz. Combler plus tard le trou du 1er au 3 déc. par un export Apple demandera d'y insérer une plage Apple : ce sera décidé avec ce comblement, pas ici.
+
+**Web app.**
+
+- Musique : la source en direct devient `listenbrainz`, et toute autre source compte comme un historique (mon choix, plutôt qu'une liste de noms) : un jour couvert par Last.fm ou l'export Apple est connu, le 1er au 3 déc. reste « pas de données ». Les textes d'un jour vide et l'alerte de la carte disent « ListenBrainz ».
+- Page d'état : la carte de `listenbrainz` (« Dernière écoute », consignes de `key_rejected` et de `rate_limited`, et l'indice « aucune écoute depuis 3 jours : vérifie que FastScrobbler envoie à ListenBrainz ») ; la carte Last.fm disparaît avec la révocation.
+- Page Sources : la fiche Musique dit l'arrivée par ListenBrainz et FastScrobbler, avec Last.fm jusqu'au 1er déc. 2026 et l'export Apple avant ; clés : le token utilisateur ListenBrainz (`LISTENBRAINZ_API_TOKEN`, sans échéance), le token de la source `listenbrainz` et celui de la source `apple`.
+- Nom affiché de la source dans le calendrier : « ListenBrainz ».
+
+**MCP** : aucun code, la musique est déjà générique ; un cas de bout en bout avec des écoutes `listenbrainz.listen` (`occurrences`, `cumulative_duration` avec la durée de l'écoute).
+
+**Sur le NAS, à la mise en service** : recopier `compose.yaml` (contrôle de santé) ; `admin create-source listenbrainz --silence-threshold "6 hours" --label "ListenBrainz"`, puis `admin grant-kind listenbrainz listenbrainz.listen` ; dans `collector.env`, ajouter `LISTENBRAINZ_USER`, `LISTENBRAINZ_INGEST_TOKEN`, `LISTENBRAINZ_API_TOKEN` et retirer `LASTFM_API_KEY`, `LASTFM_USER`, `COLLECTOR_TOKEN` ; `admin revoke-source lastfm` ; après la première écoute reçue, `admin set-precedence music.listen listenbrainz`.
+
+**Étapes** :
+
+1. **Docs** : cette section, le journal des décisions et la musique dans l'architecture (source en direct, types, silence), le runbook de `docs/deploiement.md`, `CLAUDE.md`.
+2. **Backend** : migration (type `listenbrainz.listen`), interprète, connecteur, retrait du connecteur Last.fm, `set-precedence` qui enchaîne les plages, tests contre un ListenBrainz simulé.
+3. **Web et MCP** : musique, carte d'état, fiche Sources, nom de la source, un cas MCP de bout en bout, captures iPhone et Mac, en clair et en sombre.
+4. **PR** `feat: écoutes par ListenBrainz, à la place de Last.fm`, avec les actions sur le NAS.
+
+**Construit le 3 déc. 2026** (branche `feat/listenbrainz` ; choix au journal des décisions de [l'architecture](architecture.md), 3 déc. 2026) :
+
+- **`set-precedence` enchaîne les plages** : dans une seule transaction, la plage qui contient `--from` est fermée à cette date, une plage qui commence exactement à `--from` est remplacée, les plages antérieures restent ; s'il existe une plage qui commence après `--from`, refus (« une priorité de music.listen commence après … : rien n'est changé ») et rien ne change. Testé par `backend/tests/apple.rs` (Apple, puis Last.fm, puis ListenBrainz : chacune visible sur sa seule plage).
+- **Type et interprète** : migration `20261203120000_listenbrainz.sql` (type `listenbrainz.listen`, schéma 1, aucune métrique nouvelle), interprète `listenbrainz_listen` (v1) : une `music.listen` par `attributed_listen`, et une `music.track_duration` pour chaque écoute qui a sa durée (`duration_ms`, ou `duration` en secondes), la plus récente par titre faisant foi dans la vue des minutes.
+- **Connecteur** `collector::listenbrainz` (`LISTENBRAINZ_USER`, `LISTENBRAINZ_INGEST_TOKEN`, `LISTENBRAINZ_API_TOKEN` facultatif, état `listenbrainz-state.json`), toutes les 5 min, pages de 100 vers le passé. **Le curseur n'avance qu'à la fin d'un passage complet** (page vide, ou borne du curseur moins 48 h franchie) : un passage interrompu (erreur, `429`, quota épuisé avec un `X-RateLimit-Reset-In` de 60 s ou plus) relit la même fenêtre au suivant, en `duplicate`. Une page qui ne recule pas sous la précédente `max_ts` arrête le passage en `service_unavailable` (motif `order`), plutôt qu'une boucle. Limite acceptée : des écoutes à la même seconde, coupées entre deux pages, peuvent manquer (rare). Une écoute sans `recording_msid` ou sans heure entière est ignorée et comptée. Testé par `backend/tests/listenbrainz.rs` contre un ListenBrainz simulé (premier passage paginé puis relecture en `duplicate`, écoute en retard rattrapée, token envoyé seulement s'il est donné, utilisateur inconnu ou token refusé puis revenu, `429`, quota épuisé, premier passage interrompu puis repris, API qui ne recule pas, écoute sans `recording_msid`, contrat, logs du vrai binaire).
+- **Last.fm retiré du collecteur** : `collector::lastfm`, ses variables (`LASTFM_API_KEY`, `LASTFM_USER`, `COLLECTOR_TOKEN`, `COLLECT_INTERVAL_SECONDS`) et son contrôle de santé (`state.json`) ; les types `lastfm.*` et leurs interprètes restent. `compose.yaml` vérifie `listenbrainz-state.json`, `.env.example` et `.env.prod.example` donnent les variables de ListenBrainz.
+- **Web app** : la source en direct de la musique est `listenbrainz`, toute autre (Last.fm, Apple) compte comme historique ; carte d'état de `listenbrainz` (utilisateur ou token refusés, limite d'appels, indice FastScrobbler) ; fiche Musique de la page Sources ; « ListenBrainz » dans le calendrier. Testé par `web/e2e/music.spec.ts` (minutes d'une écoute ListenBrainz, source muette, captures iPhone et Mac), `web/e2e/calendar.spec.ts` et les tests unitaires (`status.test.ts`, `sources.test.ts`, `calendar.test.ts`).
+- **MCP** : aucun code ; un cas de bout en bout (`mcp/test/e2e.test.ts`) avec deux écoutes `listenbrainz.listen` (`occurrences`, `top`, `cumulative_duration` par leur durée).
+
+Reste la mise en service (`docs/deploiement.md`, « Mise à jour : ListenBrainz ») ; aucun critère ci-dessous n'est encore vérifié, tous demandent la production.
+
+**Terminé quand**
+
+- Une écoute sur l'iPhone apparaît, au bon jour et à la bonne heure, dans le calendrier, la carte du jour et par le MCP, avec ses minutes d'écoute.
+- Une écoute enregistrée en retard par ListenBrainz est rattrapée.
+- Le collecteur relancé ne crée aucun doublon ; `admin rebuild` ne donne aucune différence.
+- Les écoutes Last.fm d'avant le 1er déc. 2026 et l'export Apple restent visibles et comptés comme avant : après `set-precedence`, `admin coverage music.listen` et un mois passé donnent les mêmes nombres qu'avant.
+- La carte d'état de `listenbrainz` passe en alerte avec un utilisateur inconnu, puis revient ; la carte Last.fm n'apparaît plus.
+- Aucun token, nom d'utilisateur, artiste ni titre dans le dépôt ou les logs.
+- La carte Musique et la page d'état sont vérifiées aux largeurs iPhone et Mac, en clair et en sombre.
 
 ## Twitch : import de l'historique (export RGPD)
 

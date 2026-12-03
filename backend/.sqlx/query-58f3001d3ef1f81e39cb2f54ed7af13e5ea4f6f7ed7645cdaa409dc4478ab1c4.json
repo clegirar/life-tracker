@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE core.source_precedence\n         SET valid_during = tstzrange(lower(valid_during), $2::timestamptz, '[)')\n         WHERE metric = $1 AND valid_during @> $2::timestamptz",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "58f3001d3ef1f81e39cb2f54ed7af13e5ea4f6f7ed7645cdaa409dc4478ab1c4"
+}

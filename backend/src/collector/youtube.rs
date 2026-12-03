@@ -28,10 +28,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
-use super::lastfm::network_reason;
 use super::{
     backoff, cancel_record, load_state, rate_limit_wait, report_status, save_private_state,
 };
+use crate::ingest_client::network_reason;
 use crate::ingest_client::{Handover, IngestClient, IngestFailure, RecordOutcome, http_client};
 use crate::source_status::{Reason, SourceStatus, State as Health};
 use crate::youtube::{self, Activity, Reaction, Skipped, Watch};

@@ -4,7 +4,9 @@ export const USER = process.env.E2E_USER!
 export const PASSWORD = process.env.E2E_PASSWORD!
 export const API_URL = process.env.E2E_API_URL!
 export const IOS_TOKEN = process.env.E2E_IOS_TOKEN!
+// Last.fm n'est plus qu'un historique : ses écoutes entrent encore, mais la source en direct est ListenBrainz.
 export const LASTFM_TOKEN = process.env.E2E_LASTFM_TOKEN!
+export const LISTENBRAINZ_TOKEN = process.env.E2E_LISTENBRAINZ_TOKEN!
 export const APPLE_TOKEN = process.env.E2E_APPLE_TOKEN!
 export const GARMIN_TOKEN = process.env.E2E_GARMIN_TOKEN!
 export const YOUTUBE_TOKEN = process.env.E2E_YOUTUBE_TOKEN!
@@ -117,6 +119,30 @@ export const scrobble = (date: string, minute: number, { artist, track, album = 
     date: { uts: '0', '#text': '' },
   },
 })
+
+/** Une écoute telle que l'écrit le connecteur ListenBrainz, à envoyer avec `LISTENBRAINZ_TOKEN`. */
+export function listen(date: string, minute: number, { artist, track, album = '', durationMs }: Listen & { durationMs?: number }) {
+  const occurredAt = new Date(noon(date, minute))
+  const listenedAt = Math.floor(occurredAt.getTime() / 1000)
+  const msid = `msid-${date}-${minute}-${track}`
+  return {
+    key: `${listenedAt}:${msid}`,
+    kind: 'listenbrainz.listen',
+    schema_version: 1,
+    occurred_at: occurredAt.toISOString(),
+    payload: {
+      listened_at: listenedAt,
+      inserted_at: listenedAt + 60,
+      recording_msid: msid,
+      track_metadata: {
+        artist_name: artist,
+        track_name: track,
+        release_name: album,
+        additional_info: durationMs === undefined ? {} : { duration_ms: durationMs },
+      },
+    },
+  }
+}
 
 /** Attend que le worker ait tout interprété, sans supposer de sa vitesse. */
 export async function waitForListens(request: APIRequestContext, cookie: string, date: string, expected: number) {

@@ -5,8 +5,10 @@ import type { MetricHealth, SourceHealth, SourcesHealth } from './api'
 import { addDays, parisDate } from './time'
 
 const LISTEN_METRIC = 'music.listen'
-// Un remplacement de token crée une nouvelle source : `lastfm-2`.
-const isLastfm = (source: SourceHealth) => /^lastfm\b/.test(source.name)
+// La source en direct ; un remplacement de token crée une nouvelle source : `listenbrainz-2`. Toute
+// autre source (Last.fm jusqu'au 1er déc. 2026, l'export Apple) n'est plus qu'un historique.
+const LIVE = /^listenbrainz\b/
+const isListenbrainz = (source: SourceHealth) => LIVE.test(source.name)
 
 export function formatMinutes(minutes: number | null): string {
   if (minutes === null) return '–'
@@ -29,11 +31,11 @@ export interface Alert {
 /** La panne d'abord : si le connecteur se tait, l'absence de nouvelles écoutes n'apprend rien de plus. */
 export function musicAlert(health: SourcesHealth | null): Alert | null {
   if (!health) return null
-  const silent = health.sources.find((source) => isLastfm(source) && source.silent)
+  const silent = health.sources.find((source) => isListenbrainz(source) && source.silent)
   if (silent) {
     const hours = Math.round(silent.silence_threshold_seconds / 3600)
     return {
-      title: 'Last.fm ne répond plus.',
+      title: 'ListenBrainz ne répond plus.',
       text: `Aucun contact réussi depuis plus de ${hours} h : des écoutes peuvent manquer.`,
     }
   }
@@ -53,18 +55,18 @@ export function musicEmptyText(date: string, today: string, health: SourcesHealt
   if (!health) return 'Aucune écoute reçue pour ce jour.'
   const coverage = listenMetric(health)?.coverage ?? []
   const day = (at: string) => parisDate(Date.parse(at))
-  // Un historique importé couvre sa période, quoi que devienne Last.fm ensuite.
+  // Un historique (Last.fm, l'export Apple) couvre sa période, quoi que devienne ListenBrainz ensuite.
   const inHistory = coverage.some(
-    (c) => !/^lastfm\b/.test(c.source) && day(c.first_at) <= date && date <= day(c.last_at),
+    (c) => !LIVE.test(c.source) && day(c.first_at) <= date && date <= day(c.last_at),
   )
   if (inHistory) return date === addDays(today, -1) ? 'Aucune écoute hier.' : 'Aucune écoute ce jour-là.'
-  const sources = health.sources.filter(isLastfm)
-  if (sources.length === 0) return "Last.fm n'est pas encore relié."
+  const sources = health.sources.filter(isListenbrainz)
+  if (sources.length === 0) return "ListenBrainz n'est pas encore relié."
   if (sources.some((source) => source.silent)) {
-    return 'Pas de données : Last.fm ne répond plus, cette journée peut être incomplète.'
+    return 'Pas de données : ListenBrainz ne répond plus, cette journée peut être incomplète.'
   }
-  // Avant Last.fm et hors de tout historique, on ne sait pas : le trou entre deux sources n'est pas un silence.
-  const first = coverage.find((c) => /^lastfm\b/.test(c.source))?.first_at
+  // Avant ListenBrainz et hors de tout historique, on ne sait pas : le trou entre deux sources n'est pas un silence.
+  const first = coverage.find((c) => LIVE.test(c.source))?.first_at
   if (!first || date < day(first)) {
     if (date !== today) return 'Pas de données musicales à cette date.'
   }
