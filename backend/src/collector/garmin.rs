@@ -31,9 +31,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
-use super::lastfm::network_reason;
 use super::{backoff, load_state, rate_limit_wait, report_status, save_state};
 use crate::geo::douglas_peucker_timed;
+use crate::ingest_client::network_reason;
 use crate::ingest_client::{IngestClient, IngestFailure, RecordOutcome, http_client};
 use crate::source_status::{Reason, SourceStatus, State as Health};
 
@@ -80,7 +80,7 @@ pub struct Config {
     pub source: String,
     pub state_dir: PathBuf,
     pub interval: Duration,
-    /// Garmin n'annonce aucune limite de débit : une pause entre deux appels, comme pour Last.fm.
+    /// Garmin n'annonce aucune limite de débit : une pause entre deux appels.
     pub pause: Duration,
     /// L'échéance de la clé (`GARMIN_KEY_EXPIRES_ON`, voir `key_expiry`) : Garmin ne la donne pas.
     /// Rapportée avec chaque état, pour que la page d'état prévienne avant.
@@ -1296,7 +1296,7 @@ impl Collector {
         delay
     }
 
-    /// Jusqu'à l'arrêt demandé, comme le connecteur Last.fm : aucune erreur ne l'arrête.
+    /// Jusqu'à l'arrêt demandé : aucune erreur ne l'arrête.
     pub async fn run(mut self, mut stop: watch::Receiver<bool>) {
         while !*stop.borrow() {
             let delay = self.pass().await;

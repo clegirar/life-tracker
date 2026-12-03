@@ -26,9 +26,9 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 
-use super::lastfm::network_reason;
 use super::riot::{split_riot_id, url_with};
 use super::{backoff, load_state, rate_limit_wait, report_status, save_state};
+use crate::ingest_client::network_reason;
 use crate::ingest_client::{IngestClient, IngestFailure, RecordOutcome, http_client};
 use crate::source_status::{Reason, SourceStatus, State as Health};
 

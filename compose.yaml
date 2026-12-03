@@ -93,7 +93,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     logging: *logging
 
-  # Interroge Last.fm, ListenBrainz, Garmin, YouTube, Steam, GitHub, Riot et VALORANT, chacun si sa clé
+  # Interroge ListenBrainz, Garmin, YouTube, Steam, GitHub, Riot et VALORANT, chacun si sa clé
   # est dans le fichier de secrets, et écrit par l'API d'ingestion. Seul à sortir vers Internet : ni la
   # base, ni le web. ListenBrainz joint api.listenbrainz.org ; YouTube, oauth2.googleapis.com,
   # dataportability.googleapis.com, storage.googleapis.com et www.googleapis.com ; Steam,
@@ -117,13 +117,13 @@ services:
     volumes:
       - collector-state:/var/lib/life-tracker
     healthcheck:
-      # L'état de chaque connecteur configuré est réécrit à chaque passage réussi : Last.fm, ListenBrainz
+      # L'état de chaque connecteur configuré est réécrit à chaque passage réussi : ListenBrainz
       # et YouTube toutes les 5 min, Garmin, Steam, GitHub, Riot et VALORANT tous les quarts d'heure (GitHub aussi
       # après chaque page de son premier passage, Riot après chaque lot de parties du sien).
       # « unhealthy » sans redémarrage : le collecteur réessaie déjà seul, et la page d'état signale le
       # silence de la source (une clé Garmin, Steam, GitHub, Riot ou HenrikDev refusée, un accord
       # YouTube à donner aussi).
-      test: ["CMD-SHELL", "fresh() { test -n \"$$(find /var/lib/life-tracker/$$1 -mmin -360)\"; }; { test -z \"$$LASTFM_API_KEY\" || fresh state.json; } && { test -z \"$$LISTENBRAINZ_USER\" || fresh listenbrainz-state.json; } && { test -z \"$$GARMIN_API_KEY\" || fresh garmin-state.json; } && { test -z \"$$YOUTUBE_CLIENT_ID\" || fresh youtube-state.json; } && { test -z \"$$STEAM_API_KEY\" || fresh steam-state.json; } && { test -z \"$$GITHUB_API_TOKEN\" || fresh github-state.json; } && { test -z \"$$RIOT_LOL_API_KEY\" || fresh riot-state.json; } && { test -z \"$$HENRIK_API_KEY\" || fresh valorant-state.json; }"]
+      test: ["CMD-SHELL", "fresh() { test -n \"$$(find /var/lib/life-tracker/$$1 -mmin -360)\"; }; { test -z \"$$LISTENBRAINZ_USER\" || fresh listenbrainz-state.json; } && { test -z \"$$GARMIN_API_KEY\" || fresh garmin-state.json; } && { test -z \"$$YOUTUBE_CLIENT_ID\" || fresh youtube-state.json; } && { test -z \"$$STEAM_API_KEY\" || fresh steam-state.json; } && { test -z \"$$GITHUB_API_TOKEN\" || fresh github-state.json; } && { test -z \"$$RIOT_LOL_API_KEY\" || fresh riot-state.json; } && { test -z \"$$HENRIK_API_KEY\" || fresh valorant-state.json; }"]
       interval: 5m
       timeout: 5s
       retries: 1

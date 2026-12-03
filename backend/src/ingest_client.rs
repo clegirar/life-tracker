@@ -8,13 +8,25 @@ use reqwest::redirect::Policy;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::collector::lastfm::network_reason;
 use crate::source_status::SourceStatus;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Un rapport d'état ne doit jamais retarder la passe suivante de plus que cela.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Toujours un motif fixe : l'affichage d'une erreur de reqwest citerait l'URL.
+pub fn network_reason(err: &reqwest::Error) -> &'static str {
+    if err.is_timeout() {
+        "timeout"
+    } else if err.is_connect() {
+        "connect"
+    } else if err.is_decode() || err.is_body() {
+        "body"
+    } else {
+        "request"
+    }
+}
 
 /// reqwest sans fournisseur de cryptographie imposé : c'est `ring`, installé une fois par processus.
 pub fn install_tls() {
