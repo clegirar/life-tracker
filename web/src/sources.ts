@@ -57,7 +57,7 @@ export const TRACKERS: TrackerSheet[] = [
       "FastScrobbler, sur l'iPhone, envoie chaque écoute d'Apple Music à ListenBrainz ; le collecteur du NAS l'interroge toutes les 5 min et relit les 48 dernières heures. Last.fm a servi jusqu'au 1er déc. 2026, avant que son API ne demande un abonnement Pro ; l'historique d'avant vient de l'export Apple Music, importé une fois à la main (`import-apple`).",
     keys: [
       { name: 'Token utilisateur ListenBrainz (`LISTENBRAINZ_API_TOKEN`, facultatif)', expiry: NO_EXPIRY },
-      sourceToken('listenbrainz'),
+      { ...sourceToken('listenbrainz'), name: 'Token de la source `listenbrainz` (`LISTENBRAINZ_INGEST_TOKEN`)' },
       sourceToken('apple'),
     ],
   },

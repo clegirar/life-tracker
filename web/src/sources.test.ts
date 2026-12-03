@@ -118,7 +118,7 @@ describe('la fiche GitHub', () => {
     expect(music.arrival).toContain('FastScrobbler')
     expect(music.keys.map((key) => key.name)).toEqual([
       'Token utilisateur ListenBrainz (`LISTENBRAINZ_API_TOKEN`, facultatif)',
-      'Token de la source `listenbrainz`',
+      'Token de la source `listenbrainz` (`LISTENBRAINZ_INGEST_TOKEN`)',
       'Token de la source `apple`',
     ])
     expect(music.keys[0].expiry).toBe('Sans échéance.')
