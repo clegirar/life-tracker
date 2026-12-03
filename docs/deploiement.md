@@ -12,13 +12,13 @@ Runbook de l'étape 4, joué sur le NAS (voir « Ce qui reste à vérifier »). 
 | `migrate` | Une fois à chaque `up`, puis s'arrête (état « arrêté » normal) | `secrets/migrate.env` (`tracker_owner`) | `data` |
 | `backend` | API et interprètes | `secrets/backend.env` (`tracker_app`, zones de confidentialité du MCP) | `data`, `front`, `collect` |
 | `web` | nginx : app statique et proxy de `/v1` et `/health` | aucun secret | `front`, `edge` |
-| `collector` | Interroge Last.fm, Garmin, YouTube et Steam, écrit par l'API d'ingestion ; un état par connecteur (`state.json`, `garmin-state.json`, `youtube-state.json`, `steam-state.json`) dans le volume `life-tracker-prod-collector-state` | `secrets/collector.env` (clés, utilisateur, un token par source) | `collect`, `egress` |
+| `collector` | Interroge ListenBrainz, Garmin, YouTube, Steam, GitHub, Riot et HenrikDev, écrit par l'API d'ingestion ; un état par connecteur (`listenbrainz-state.json`, `garmin-state.json`, `youtube-state.json`, `steam-state.json`, `github-state.json`, `riot-state.json`, `valorant-state.json`) dans le volume `life-tracker-prod-collector-state` | `secrets/collector.env` (clés, utilisateur, un token par source) | `collect`, `egress` |
 | `admin` | Profil `admin`, lancé à la main | `secrets/admin.env` (`tracker_admin`) | `data` |
 | `apple-import` | Profil `import`, lancé à la main : l'import de l'export Apple | Le token sur l'entrée standard, l'archive en lecture seule | `collect` |
 | `valorant-import` | Profil `import`, lancé à la main : l'import de l'historique VALORANT (export RGPD de Riot) | Le token de la source `valorant` sur l'entrée standard, le fichier en lecture seule | `collect` |
 | `mcp` | Serveur MCP (étape 9) : OAuth et outils en lecture seule ; jetons OAuth hachés dans le volume `life-tracker-prod-mcp-state` | `secrets/mcp.env` (jeton de service, haché du secret de connexion) | `read`, `mcp-edge` |
 
-`web` publie un port, sur `127.0.0.1:18080` par défaut, et `mcp` le sien, sur `127.0.0.1:18443` (Tailscale Funnel). `read` relie le seul MCP au backend, sans sortie ; `mcp-edge` ne porte que le port publié du MCP, sans NAT sortant : le MCP ne joint ni la base ni Internet. `data`, `front` et `collect` n'ont aucune sortie, et `data` n'a aucune adresse côté hôte. `egress` est la seule sortie vers Internet, et seul le collecteur y est : il ne voit pas la base, et le backend ne voit pas Internet. Docker ne filtre pas par destination : le collecteur pourrait joindre autre chose que ses services (Last.fm, Garmin, Google, Steam), ce que limitent l'absence de secret de base, `read_only` et l'absence de tout port entrant. Il ne connaît que ce qu'il envoie déjà.
+`web` publie un port, sur `127.0.0.1:18080` par défaut, et `mcp` le sien, sur `127.0.0.1:18443` (Tailscale Funnel). `read` relie le seul MCP au backend, sans sortie ; `mcp-edge` ne porte que le port publié du MCP, sans NAT sortant : le MCP ne joint ni la base ni Internet. `data`, `front` et `collect` n'ont aucune sortie, et `data` n'a aucune adresse côté hôte. `egress` est la seule sortie vers Internet, et seul le collecteur y est : il ne voit pas la base, et le backend ne voit pas Internet. Docker ne filtre pas par destination : le collecteur pourrait joindre autre chose que ses services (ListenBrainz, Garmin, Google, Steam, GitHub, Riot, HenrikDev), ce que limitent l'absence de secret de base, `read_only` et l'absence de tout port entrant. Il ne connaît que ce qu'il envoie déjà.
 
 ## Ce que je fais à la main
 
@@ -220,6 +220,8 @@ Tailscale doit être actif sur l'iPhone. Noms d'actions de l'iOS en français, �
 Une nouvelle clé naît à chaque lancement. Si le réseau coupe après l'écriture, relancer compte un second café : il s'annule dans la web app. Le token vit dans le raccourci : ne jamais partager ce raccourci.
 
 ## Mise à jour vers l'étape 5 (musique)
+
+**Historique.** Depuis le 3 déc. 2026, Last.fm n'est plus collecté : la musique arrive par ListenBrainz (« Mise à jour : ListenBrainz »), et `LASTFM_API_KEY`, `LASTFM_USER` et `COLLECTOR_TOKEN` ne servent plus. Cette section garde la mise en service d'origine ; son étape 4 reste le modèle de la copie de `compose.yaml`.
 
 À faire une fois, sur le NAS déjà en service, après un workflow vert. **L'ordre compte :** dès que le nouveau `compose.yaml` est en place, `docker compose` exige `secrets/collector.env`. Je ne lance rien de tout cela depuis le dépôt.
 
@@ -454,7 +456,7 @@ Seulement alors, marquer l'étape 6 « Fait » dans `docs/poc.md`.
 
 Seulement alors, marquer l'étape 7 « Fait » dans `docs/poc.md`.
 
-**Retour arrière.** Sans migration : l'ancien `compose.yaml`, l'ancien `TRACKER_TAG`, `pull`, `up -d`. Le journal garde les lignes Apple, qui ne sont plus interprétées. Pour annuler seulement la priorité, relancer `set-precedence` avec une autre date ; retirer la ligne demande `psql` : `delete from core.source_precedence where metric = 'music.listen'`, sans rejeu. Effacer les lignes Apple elles-mêmes demande une purge, à ne décider que si elles n'auraient jamais dû entrer.
+**Retour arrière.** Sans migration : l'ancien `compose.yaml`, l'ancien `TRACKER_TAG`, `pull`, `up -d`. Le journal garde les lignes Apple, qui ne sont plus interprétées. Depuis le 3 déc. 2026, `set-precedence` enchaîne les plages : relancé avec une date plus tardive, il ferme la plage en cours à cette date et en ouvre une nouvelle ; avec la même date, il la remplace ; avec une date antérieure à une plage existante, il refuse et rien ne change. Annuler la priorité ou reculer sa date demande donc `psql` : `delete from core.source_precedence where metric = 'music.listen'` retire toutes les plages, sans rejeu. Effacer les lignes Apple elles-mêmes demande une purge, à ne décider que si elles n'auraient jamais dû entrer.
 
 ## Mise à jour vers l'étape 8 (calendrier et complétude)
 
@@ -1242,6 +1244,86 @@ L'import passe par la source `valorant`, celle du connecteur HenrikDev, avec la 
 
 **Retour arrière.** Le journal garde les lignes importées ; les retirer demande une purge, à ne décider que si elles n'auraient jamais dû entrer (par exemple si l'étape 2 avait été sautée et que des parties se retrouvaient en double). Revenir à une image d'avant : la migration ajoute un type que l'ancienne version ignore, rien n'est perdu.
 
+## Mise à jour : ListenBrainz
+
+À faire une fois, sur le NAS déjà en service (voir [les chantiers](chantiers.md), ListenBrainz). Depuis le 1er déc. 2026, Last.fm refuse toute lecture sans abonnement Pro : la musique arrive désormais par ListenBrainz, où FastScrobbler envoie mes écoutes. La PR part en production à la fusion, migration comprise (`20261203120000_listenbrainz.sql`, par le service `migrate` : un type, aucune métrique ; pas de `rebuild`). Dès le déploiement, le collecteur n'a plus de connecteur Last.fm (ses variables sont ignorées), et la musique attend ListenBrainz (« ListenBrainz n'est pas encore relié »). Je ne lance rien de tout cela depuis le dépôt, et je tape moi-même chaque secret.
+
+1. **Avant la fusion**, recopier `compose.yaml` comme à l'étape 4 de « Mise à jour vers l'étape 5 » : son contrôle de santé vérifie `listenbrainz-state.json` si `LISTENBRAINZ_USER` est fourni, et ne regarde plus `state.json`.
+
+2. **Le compte et le token.**
+   - FastScrobbler envoie à ListenBrainz (réglages de l'app, sur l'iPhone et le Mac), et le profil ListenBrainz montre des écoutes récentes.
+   - Le nom d'utilisateur ListenBrainz, et le token utilisateur (listenbrainz.org/settings) : facultatif, il n'élargit que les limites d'appels et n'expire pas. Il va dans le gestionnaire de mots de passe et dans `secrets/collector.env`, nulle part ailleurs. Le collecteur joint `api.listenbrainz.org` par le réseau `egress`.
+   - Noter, **avant tout changement**, ce que la musique compte aujourd'hui, en nombres seulement, pour le comparer à l'étape 5 :
+
+     ```sh
+     sudo docker compose run --rm -T admin coverage music.listen </dev/null
+     sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select s.name, count(*) from derived.live_events e join core.sources s on s.id = e.source_id where e.metric = 'music.listen' group by s.name order by 1" </dev/null
+     ```
+
+3. Après le déploiement de la version, sur le NAS, en root dans le dossier en `700` :
+
+   ```sh
+   sudo -i
+   cd /volume1/docker/life-tracker
+   sudo docker compose logs migrate | tail -3   # « migrations à jour »
+   TOKEN=$(sudo docker compose run --rm -T admin create-source listenbrainz --silence-threshold "6 hours" --label "ListenBrainz" </dev/null)
+   [ "${#TOKEN}" = 64 ] && echo "token ok" || echo "ÉCHEC : ne pas continuer"
+   sudo docker compose run --rm -T admin grant-kind listenbrainz listenbrainz.listen </dev/null
+   read -r LISTENBRAINZ_USER        # le nom d'utilisateur ListenBrainz
+   read -rs LISTENBRAINZ_API_TOKEN  # le token utilisateur, sans écho
+   sed -i -E '/^(LASTFM_API_KEY|LASTFM_USER|COLLECTOR_TOKEN|COLLECT_INTERVAL_SECONDS)=/d' secrets/collector.env
+   (umask 077; printf 'LISTENBRAINZ_USER=%s\nLISTENBRAINZ_INGEST_TOKEN=%s\nLISTENBRAINZ_API_TOKEN=%s\n' "$LISTENBRAINZ_USER" "$TOKEN" "$LISTENBRAINZ_API_TOKEN" >> secrets/collector.env)
+   unset TOKEN LISTENBRAINZ_USER LISTENBRAINZ_API_TOKEN
+   ls -l secrets/collector.env   # -rw-------
+   grep -c '^LASTFM\|^COLLECTOR_TOKEN' secrets/collector.env   # 0
+   sudo docker compose up -d collector
+   sudo docker compose run --rm -T admin revoke-source lastfm </dev/null
+   ```
+
+   `LISTENBRAINZ_USER` active le connecteur et demande `LISTENBRAINZ_INGEST_TOKEN` : l'un sans l'autre empêche le collecteur de démarrer, les autres connecteurs compris. Sans token utilisateur, ne pas écrire la ligne `LISTENBRAINZ_API_TOKEN`. Facultatif : `LISTENBRAINZ_INTERVAL_SECONDS` (300). **Révoquer `lastfm`** est nécessaire : sinon sa carte d'état reste muette, et le calendrier dit « en attente de Last.fm » pour chaque jour. Ses écoutes et ses durées restent au journal et dans les vues.
+
+4. **Le premier passage** relit tout l'historique du compte ListenBrainz (quelques écoutes, depuis le 3 déc. 2026), page par page vers le passé ; ensuite, toutes les 5 min, la fenêtre depuis la dernière écoute moins 48 h, pour rattraper celles que ListenBrainz enregistre en retard.
+
+   ```sh
+   sudo docker compose logs collector | grep "listenbrainz pass completed" | tail -2   # pages, accepted, duplicate, rejected, ignored ; interrupted false
+   sudo docker compose ps collector                                                  # healthy
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select status from core.sources where name = 'listenbrainz'" </dev/null   # ok, next_run_at, last_collected_at
+   ```
+
+   « listenbrainz user unknown or token refused » : le nom d'utilisateur ou le token est mauvais ; aucun signal de vie ne part, la carte d'état le dit (`key_rejected`) et le silence de 6 h alerte. `rate_limited` : le collecteur attend le délai annoncé. `interrupted true` : le passage s'est arrêté avant la fin (quota épuisé pour longtemps) ; le curseur n'avance pas, et le suivant relit la même fenêtre en `duplicate`. `"reason":"order"` en continu : l'API ne rend plus ses pages vers le passé, à me signaler. Les logs ne donnent que des nombres : jamais le nom d'utilisateur, le token, un artiste ni un titre.
+
+5. **La priorité, après la première écoute ListenBrainz reçue** (la source fait foi à partir de sa première donnée) :
+
+   ```sh
+   sudo docker compose run --rm -T admin set-precedence music.listen listenbrainz </dev/null
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select s.name, valid_during from core.source_precedence p join core.sources s on s.id = p.source_id where p.metric = 'music.listen' order by lower(valid_during)" </dev/null   # lastfm jusqu'au 3 déc., puis listenbrainz, ouverte
+   sudo docker compose run --rm -T admin coverage music.listen </dev/null
+   sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select s.name, count(*) from derived.live_events e join core.sources s on s.id = e.source_id where e.metric = 'music.listen' group by s.name order by 1" </dev/null
+   ```
+
+   La plage de Last.fm se ferme à la première écoute ListenBrainz, celle d'avant reste : `apple` et `lastfm` doivent garder les nombres notés à l'étape 2. Si la commande refuse une première écoute isolée, donner le vrai démarrage, `--from 2026-12-03T00:00:00+01:00` par exemple. Une date antérieure à une plage existante est refusée (« une priorité de music.listen commence après … : rien n'est changé »).
+
+6. Vérifier l'isolement :
+
+   ```sh
+   sudo docker compose exec -T collector sh -c 'wget -q -T5 -O /dev/null https://api.listenbrainz.org && echo SORTIE || echo "pas de sortie"' </dev/null   # SORTIE
+   sudo docker compose exec -T backend sh -c 'wget -q -T5 -O /dev/null https://api.listenbrainz.org && echo SORTIE || echo "pas de sortie"' </dev/null     # pas de sortie
+   sudo docker inspect "$(sudo docker compose ps -q backend)" | grep -c LISTENBRAINZ   # 0
+   ```
+
+7. Vérifier les critères du chantier ListenBrainz dans [les chantiers](chantiers.md) : une écoute sur l'iPhone dans le calendrier, la carte du jour et le MCP, avec ses minutes ; une écoute enregistrée en retard rattrapée ; un mois passé identique ; la carte d'état en alerte avec un utilisateur inconnu, puis revenue ; puis la relance et le rejeu :
+
+   ```sh
+   sudo docker compose restart collector   # puis « accepted: 0 » au passage suivant
+   sudo docker compose run --rm -T admin rebuild </dev/null   # 0 différence
+   ```
+
+8. **Remplacer le token utilisateur** : le régénérer sur listenbrainz.org/settings, remplacer la ligne `LISTENBRAINZ_API_TOKEN=` de `secrets/collector.env` (en root, éditeur sans sauvegarde, ou `sed -i` avec le token lu par `read -rs`), puis `sudo docker compose up -d collector`.
+
+**Perdre `listenbrainz-state.json`** ne crée aucun doublon (chaque écoute a pour clé `<listened_at>:<recording_msid>`) : le passage suivant relit tout l'historique du compte, et l'ingestion écarte ce qu'elle a déjà. Une écoute enregistrée chez ListenBrainz plus de 48 h après sa date n'entre pas d'elle-même ; effacer le volume la rattrape.
+
+**Retour arrière.** Couper ListenBrainz : retirer ses lignes `LISTENBRAINZ_*` de `secrets/collector.env`, puis `sudo docker compose up -d collector` ; `admin revoke-source listenbrainz` coupe son token. Revenir à une image d'avant : la migration ajoute un type que l'ancienne version ne sait pas interpréter, et le connecteur Last.fm qui revient ne lit rien sans Pro (sa source révoquée, il faudrait en recréer une, `lastfm-2`). La priorité ne recule pas par `set-precedence` (une date antérieure est refusée) : retirer la plage de ListenBrainz et rouvrir celle de Last.fm demande `psql` (`delete` de la ligne de `listenbrainz`, puis la borne haute de celle de `lastfm` remise à l'infini), sans rejeu.
+
 ## Vérifier les critères « Terminé quand »
 
 **Un café saisi depuis l'iPhone, par la web app comme par le raccourci, apparaît.**
@@ -1467,7 +1549,7 @@ Si le changement touche un interprète, ensuite : `sudo docker compose run --rm 
 
 **Panne de la base.** `/health` répond 503 et le backend passe `unhealthy`, sans redémarrer : `restart` ne réagit qu'à la fin d'un processus. Il reprend seul au retour de la base. Lectures et écritures répondent 500 entre-temps, et l'app le traite comme une erreur passagère.
 
-**Collecteur.** Chaque connecteur réessaie seul (1, 2, 4… jusqu'à 30 min ; le délai demandé par une réponse 429), sans jamais avancer son curseur, et la panne de l'un n'arrête pas l'autre. `unhealthy` : un connecteur configuré n'a fait aucun passage réussi depuis 6 h, sans redémarrage. Effacer son volume ne coûte qu'un rattrapage en doublons ignorés, à deux réserves près : pour Garmin, une révision survenue entre-temps ne peut plus annuler la version d'avant (voir l'architecture, 4 nov. 2026) ; pour Steam, le temps joué depuis le dernier relevé de chaque jeu n'est pas compté, le passage suivant repose un point de départ (voir l'architecture, 6 nov. 2026). Remplacer la clé : modifier `secrets/collector.env`, puis `sudo docker compose up -d collector`. Une écoute qui arrive sur Last.fm plus de 48 h après sa date n'entre pas d'elle-même ; effacer le volume la rattrape.
+**Collecteur.** Chaque connecteur réessaie seul (1, 2, 4… jusqu'à 30 min ; le délai demandé par une réponse 429), sans jamais avancer son curseur, et la panne de l'un n'arrête pas l'autre. `unhealthy` : un connecteur configuré n'a fait aucun passage réussi depuis 6 h, sans redémarrage. Effacer son volume ne coûte qu'un rattrapage en doublons ignorés, à deux réserves près : pour Garmin, une révision survenue entre-temps ne peut plus annuler la version d'avant (voir l'architecture, 4 nov. 2026) ; pour Steam, le temps joué depuis le dernier relevé de chaque jeu n'est pas compté, le passage suivant repose un point de départ (voir l'architecture, 6 nov. 2026). Remplacer la clé : modifier `secrets/collector.env`, puis `sudo docker compose up -d collector`. Une écoute qui arrive sur ListenBrainz plus de 48 h après sa date n'entre pas d'elle-même ; effacer le volume la rattrape.
 
 **Logs.** `sudo docker compose logs <service>`. Rotation par taille : 3 fichiers de 10 Mo par service. Docker ne sait pas purger par âge : la règle des 30 jours est un ordre de grandeur, et un service peu bavard garde ses logs plus longtemps. Le backend ne journalise aucune donnée personnelle, et nginx n'écrit pas de journal d'accès.
 
