@@ -633,11 +633,15 @@ async fn a_lone_old_scrobble_cannot_silently_take_over_the_whole_history() {
     assert_eq!(covered[0].events, 2);
     assert_eq!(covered[1].source, "apple");
     assert_eq!(covered[1].events, 5);
-    assert!(
-        admin::set_precedence(&app.db.admin, "music.listen", "inconnue", Some(from))
-            .await
-            .is_err()
-    );
+    // Après la dernière plage, pour atteindre l'écriture : la plage fermée juste avant doit revenir.
+    let before = app.ranges().await;
+    let after_all = "2026-10-30T00:00:00Z".parse().unwrap();
+    let unknown = admin::set_precedence(&app.db.admin, "music.listen", "inconnue", Some(after_all))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(unknown.contains("source inconnue"), "{unknown}");
+    assert_eq!(app.ranges().await, before, "rien n'est changé");
 }
 
 #[tokio::test]
