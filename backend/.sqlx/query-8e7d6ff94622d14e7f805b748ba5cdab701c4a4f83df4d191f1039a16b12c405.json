@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM core.source_precedence WHERE metric = $1 AND lower(valid_during) = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8e7d6ff94622d14e7f805b748ba5cdab701c4a4f83df4d191f1039a16b12c405"
+}

@@ -253,7 +253,7 @@ enum AdminCommand {
     RetryErrors,
     /// Affiche, source par source, le nombre et les dates des événements d'une métrique
     Coverage { metric: String },
-    /// Une source fait foi pour une métrique à partir d'une date ; rien n'est effacé
+    /// La source fait foi à partir de cette date ; la plage précédente s'arrête là, rien n'est effacé
     SetPrecedence {
         metric: String,
         source: String,

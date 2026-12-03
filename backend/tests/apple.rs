@@ -145,11 +145,17 @@ impl App {
     }
 
     async fn scrobble(&self, at: &str, artist: &str, track: &str, album: &str) {
+        self.scrobble_as(&self.lastfm, at, artist, track, album)
+            .await;
+    }
+
+    /// Une écoute au format Last.fm, sous la source du token : la priorité suit la source, pas le type.
+    async fn scrobble_as(&self, token: &str, at: &str, artist: &str, track: &str, album: &str) {
         let key = Uuid::now_v7().to_string();
         let response = self
             .http
             .post(format!("{}/v1/records", self.base))
-            .bearer_auth(&self.lastfm)
+            .bearer_auth(token)
             .json(&json!({"records": [{
                 "key": key, "kind": "lastfm.scrobble", "schema_version": 1, "occurred_at": at,
                 "payload": {"artist": {"#text": artist}, "name": track, "album": {"#text": album}},
@@ -196,6 +202,36 @@ impl App {
     async fn music(&self, date: &str) -> Value {
         self.settled().await;
         self.get(&format!("/v1/days/{date}/music")).await
+    }
+
+    /// Les écoutes que les vues voient pour `source`, entre `from` (inclus) et `to` (exclu).
+    async fn live(&self, source: &str, from: &str, to: &str) -> i64 {
+        self.settled().await;
+        sqlx::query_scalar(
+            "SELECT count(*) FROM derived.live_events e JOIN core.sources s ON s.id = e.source_id
+             WHERE e.metric = 'music.listen' AND s.name = $1
+               AND e.occurred_at >= $2::timestamptz AND e.occurred_at < $3::timestamptz",
+        )
+        .bind(source)
+        .bind(from)
+        .bind(to)
+        .fetch_one(&self.db.app)
+        .await
+        .unwrap()
+    }
+
+    /// Les plages de priorité, dans l'ordre : source, borne basse, borne haute (`None` : sans fin).
+    async fn ranges(&self) -> Vec<(String, String, Option<String>)> {
+        sqlx::query_as(
+            "SELECT s.name, to_char(lower(p.valid_during) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS'),
+                    to_char(upper(p.valid_during) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS')
+             FROM core.source_precedence p JOIN core.sources s ON s.id = p.source_id
+             WHERE p.metric = 'music.listen'
+             ORDER BY lower(p.valid_during)",
+        )
+        .fetch_all(&self.db.app)
+        .await
+        .unwrap()
     }
 
     async fn keys(&self) -> Vec<String> {
@@ -573,16 +609,21 @@ async fn a_lone_old_scrobble_cannot_silently_take_over_the_whole_history() {
         2,
         "l'historique reste"
     );
-    // Le changement de date remplace la précédente : la base refuserait deux périodes qui se chevauchent.
+    // Une nouvelle date ferme la plage qui la contient : la base refuserait deux périodes qui se chevauchent.
     let later = "2026-10-25T00:00:00Z".parse().unwrap();
     admin::set_precedence(&app.db.admin, "music.listen", "lastfm", Some(later))
         .await
         .unwrap();
     assert_eq!(
-        app.db
-            .count("SELECT count(*) FROM core.source_precedence")
-            .await,
-        1
+        app.ranges().await,
+        [
+            (
+                "lastfm".to_owned(),
+                "2026-10-20T00:00:00".to_owned(),
+                Some("2026-10-25T00:00:00".to_owned())
+            ),
+            ("lastfm".to_owned(), "2026-10-25T00:00:00".to_owned(), None),
+        ]
     );
 
     let covered = admin::coverage(&app.db.admin, "music.listen")
@@ -597,6 +638,120 @@ async fn a_lone_old_scrobble_cannot_silently_take_over_the_whole_history() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn a_new_precedence_closes_the_previous_range() {
+    let app = App::new().await;
+    // Apple jusqu'au 3 mars 2023, Last.fm à partir du 2 mars, ListenBrainz à partir du 10 avril.
+    app.import(&archive()).await.unwrap();
+    app.scrobble(
+        "2023-03-02T09:29:55Z",
+        "Groupe Quotidien",
+        "Titre du jour",
+        "Album quotidien",
+    )
+    .await;
+    app.scrobble("2023-03-05T10:00:00Z", "Artiste Fictif", "Mars", "")
+        .await;
+    app.scrobble("2023-04-15T10:00:00Z", "Artiste Fictif", "Doublon", "")
+        .await;
+    let (_, listenbrainz) = app.db.source("listenbrainz", &["lastfm.scrobble"]).await;
+    app.scrobble_as(
+        &listenbrainz,
+        "2023-04-10T10:00:00Z",
+        "Artiste Fictif",
+        "Avril",
+        "",
+    )
+    .await;
+    app.scrobble_as(
+        &listenbrainz,
+        "2023-04-15T10:00:00Z",
+        "Artiste Fictif",
+        "Doublon",
+        "",
+    )
+    .await;
+    app.settled().await;
+
+    admin::set_precedence(&app.db.admin, "music.listen", "lastfm", None)
+        .await
+        .unwrap();
+    let start = admin::set_precedence(&app.db.admin, "music.listen", "listenbrainz", None)
+        .await
+        .unwrap();
+    assert_eq!(start.to_rfc3339(), "2023-04-10T10:00:00+00:00");
+
+    assert_eq!(
+        app.ranges().await,
+        [
+            (
+                "lastfm".to_owned(),
+                "2023-03-02T09:29:55".to_owned(),
+                Some("2023-04-10T10:00:00".to_owned())
+            ),
+            (
+                "listenbrainz".to_owned(),
+                "2023-04-10T10:00:00".to_owned(),
+                None
+            ),
+        ]
+    );
+    let lastfm_start = "2023-03-02T09:29:55Z";
+    let listenbrainz_start = "2023-04-10T10:00:00Z";
+    assert_eq!(
+        app.live("apple", "2023-01-01T00:00:00Z", lastfm_start)
+            .await,
+        3,
+        "Apple fait foi avant Last.fm"
+    );
+    assert_eq!(
+        app.live("apple", lastfm_start, "2024-01-01T00:00:00Z")
+            .await,
+        0,
+        "Apple reste caché pendant Last.fm"
+    );
+    assert_eq!(
+        app.live("lastfm", lastfm_start, listenbrainz_start).await,
+        2,
+        "la plage de Last.fm garde ses écoutes"
+    );
+    assert_eq!(
+        app.live("lastfm", listenbrainz_start, "2024-01-01T00:00:00Z")
+            .await,
+        0,
+        "Last.fm s'efface devant ListenBrainz"
+    );
+    assert_eq!(
+        app.live("listenbrainz", listenbrainz_start, "2024-01-01T00:00:00Z")
+            .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_precedence_never_overwrites_a_later_range() {
+    let app = App::new().await;
+    app.db.source("listenbrainz", &["lastfm.scrobble"]).await;
+    let march = "2023-03-01T00:00:00Z".parse().unwrap();
+    admin::set_precedence(&app.db.admin, "music.listen", "lastfm", Some(march))
+        .await
+        .unwrap();
+    let before = app.ranges().await;
+
+    let february = "2023-02-01T00:00:00Z".parse().unwrap();
+    let refused = admin::set_precedence(
+        &app.db.admin,
+        "music.listen",
+        "listenbrainz",
+        Some(february),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("commence après"), "{refused}");
+    assert_eq!(app.ranges().await, before, "rien n'est changé");
 }
 
 /// Du bruit : une répétition se compresserait et tiendrait dans l'index.
