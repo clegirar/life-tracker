@@ -1,0 +1,17 @@
+{
+  "inserted_at": 1796289122,
+  "listened_at": 1796286107,
+  "recording_msid": "00000000-0000-4000-8000-000000000001",
+  "track_metadata": {
+    "additional_info": {
+      "duration_ms": 200000,
+      "release_artist_name": "Artiste Sentinelle",
+      "submission_client": "FastScrobbler",
+      "submission_client_version": "1.0"
+    },
+    "artist_name": "Artiste Sentinelle",
+    "release_name": "Album Fictif",
+    "track_name": "Titre Fictif"
+  },
+  "user_name": "utilisateur-sentinelle"
+}
