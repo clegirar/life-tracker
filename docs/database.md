@@ -68,8 +68,9 @@ PostgreSQL 18, version majeure figée (`postgres:18.6`). Deux extensions : `pg_t
 | `coffee.cup` | Web app, raccourci iOS | `coffee` |
 | `music.mark_known` | Web app | `music.known` |
 | `record.cancel` | Web app, raccourci iOS | une annulation |
-| `lastfm.scrobble` | Connecteur Last.fm | `music.listen` |
-| `lastfm.track_info` | Connecteur Last.fm | `music.track_duration` |
+| `lastfm.scrobble` | Connecteur Last.fm (historique : retiré le 3 déc. 2026, gardé pour la reconstruction) | `music.listen` |
+| `lastfm.track_info` | Connecteur Last.fm (historique : retiré le 3 déc. 2026, gardé pour la reconstruction) | `music.track_duration` |
+| `listenbrainz.listen` | Connecteur ListenBrainz (clé `<listened_at>:<recording_msid>`, l'écoute telle que rendue, sans `user_name` ni `user_id`) | `music.listen` |
 | `apple.play_history_row` | Import Apple | `music.listen` |
 | `garmin.daily_summary` | Connecteur Garmin | `steps`, `calories.burned` |
 | `garmin.sleep` | Connecteur Garmin | `sleep` |

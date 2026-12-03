@@ -1272,7 +1272,8 @@ L'import passe par la source `valorant`, celle du connecteur HenrikDev, avec la 
    read -r LISTENBRAINZ_USER        # le nom d'utilisateur ListenBrainz
    read -rs LISTENBRAINZ_API_TOKEN  # le token utilisateur, sans écho
    sed -i -E '/^(LASTFM_API_KEY|LASTFM_USER|COLLECTOR_TOKEN|COLLECT_INTERVAL_SECONDS)=/d' secrets/collector.env
-   (umask 077; printf 'LISTENBRAINZ_USER=%s\nLISTENBRAINZ_INGEST_TOKEN=%s\nLISTENBRAINZ_API_TOKEN=%s\n' "$LISTENBRAINZ_USER" "$TOKEN" "$LISTENBRAINZ_API_TOKEN" >> secrets/collector.env)
+   (umask 077; printf 'LISTENBRAINZ_USER=%s\nLISTENBRAINZ_INGEST_TOKEN=%s\n' "$LISTENBRAINZ_USER" "$TOKEN" >> secrets/collector.env
+    [ -n "$LISTENBRAINZ_API_TOKEN" ] && printf 'LISTENBRAINZ_API_TOKEN=%s\n' "$LISTENBRAINZ_API_TOKEN" >> secrets/collector.env)
    unset TOKEN LISTENBRAINZ_USER LISTENBRAINZ_API_TOKEN
    ls -l secrets/collector.env   # -rw-------
    grep -c '^LASTFM\|^COLLECTOR_TOKEN' secrets/collector.env   # 0
@@ -1280,7 +1281,7 @@ L'import passe par la source `valorant`, celle du connecteur HenrikDev, avec la 
    sudo docker compose run --rm -T admin revoke-source lastfm </dev/null
    ```
 
-   `LISTENBRAINZ_USER` active le connecteur et demande `LISTENBRAINZ_INGEST_TOKEN` : l'un sans l'autre empêche le collecteur de démarrer, les autres connecteurs compris. Sans token utilisateur, ne pas écrire la ligne `LISTENBRAINZ_API_TOKEN`. Facultatif : `LISTENBRAINZ_INTERVAL_SECONDS` (300). **Révoquer `lastfm`** est nécessaire : sinon sa carte d'état reste muette, et le calendrier dit « en attente de Last.fm » pour chaque jour. Ses écoutes et ses durées restent au journal et dans les vues.
+   `LISTENBRAINZ_USER` active le connecteur et demande `LISTENBRAINZ_INGEST_TOKEN` : l'un sans l'autre empêche le collecteur de démarrer, les autres connecteurs compris. Sans token utilisateur, ne pas écrire la ligne `LISTENBRAINZ_API_TOKEN`. Facultatif : `LISTENBRAINZ_INTERVAL_SECONDS` (300). Entre ce redémarrage et l'étape 5, les écoutes ListenBrainz sont stockées mais cachées (la plage de Last.fm est encore ouverte) : faire l'étape 5 dès que le premier passage montre `accepted` supérieur à 0. **Révoquer `lastfm`** est nécessaire : sinon sa carte d'état reste muette, et le calendrier dit « en attente de Last.fm » pour chaque jour. Ses écoutes et ses durées restent au journal et dans les vues.
 
 4. **Le premier passage** relit tout l'historique du compte ListenBrainz (quelques écoutes, depuis le 3 déc. 2026), page par page vers le passé ; ensuite, toutes les 5 min, la fenêtre depuis la dernière écoute moins 48 h, pour rattraper celles que ListenBrainz enregistre en retard.
 
@@ -1294,7 +1295,10 @@ L'import passe par la source `valorant`, celle du connecteur HenrikDev, avec la 
 
 5. **La priorité, après la première écoute ListenBrainz reçue** (la source fait foi à partir de sa première donnée) :
 
+   D'abord, `admin coverage music.listen` doit montrer la première écoute de ListenBrainz après la dernière de Last.fm ; sinon, passer `--from` juste après la dernière écoute de Last.fm.
+
    ```sh
+   sudo docker compose run --rm -T admin coverage music.listen </dev/null
    sudo docker compose run --rm -T admin set-precedence music.listen listenbrainz </dev/null
    sudo docker compose exec -T db psql -U postgres -d tracker -Atc "select s.name, valid_during from core.source_precedence p join core.sources s on s.id = p.source_id where p.metric = 'music.listen' order by lower(valid_during)" </dev/null   # lastfm jusqu'au 3 déc., puis listenbrainz, ouverte
    sudo docker compose run --rm -T admin coverage music.listen </dev/null
