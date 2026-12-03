@@ -109,6 +109,9 @@ pub struct TickReport {
     pub rejected: u32,
     /// Écoutes sans `listened_at` entier ni `recording_msid` texte : jamais envoyées.
     pub ignored: u32,
+    /// Le passage s'est arrêté avant la borne (quota épuisé pour longtemps, page sans heure
+    /// lisible) : le curseur n'a pas avancé, le passage suivant relit la même fenêtre.
+    pub interrupted: bool,
 }
 
 impl TickReport {
@@ -261,7 +264,8 @@ impl ListenBrainz {
 /// `duplicate`.
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct State {
-    /// La plus récente écoute reçue par l'API d'ingestion (`listened_at`, secondes UTC).
+    /// La plus récente écoute reçue par l'API d'ingestion (`listened_at`, secondes UTC), à la fin
+    /// d'un passage complet : tout ce qui est plus ancien a été reçu.
     cursor: Option<i64>,
     /// Le dernier passage réussi.
     last_pass_at: Option<DateTime<Utc>>,
@@ -372,14 +376,14 @@ impl Collector {
         save_state(&self.config.state_dir, STATE_FILE, &self.state).map_err(|_| TickError::State)
     }
 
-    /// Envoie les écoutes d'une page qui ne sont pas plus anciennes que `bound`, puis avance le
-    /// curseur et enregistre l'état : une coupure avant l'accusé renvoie la même page.
+    /// Envoie les écoutes d'une page qui ne sont pas plus anciennes que `bound` et enregistre l'état ;
+    /// renvoie la plus récente reçue (acceptée ou en double).
     async fn store_page(
         &mut self,
         listens: &[Value],
         bound: Option<i64>,
         report: &mut TickReport,
-    ) -> Result<(), TickError> {
+    ) -> Result<Option<i64>, TickError> {
         let mut fresh = Vec::new();
         for raw in listens {
             match listen(raw) {
@@ -389,31 +393,40 @@ impl Collector {
             }
         }
         if fresh.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let records: Vec<Value> = fresh.iter().map(|l| l.record.clone()).collect();
         let results = self.ingest.send(&records).await?;
+        let mut newest = None;
         for (listen, result) in fresh.iter().zip(&results) {
             let outcome = RecordOutcome::of(result);
             report.count(outcome);
             if outcome != RecordOutcome::Rejected {
-                self.state.cursor = self.state.cursor.max(Some(listen.listened_at));
+                newest = newest.max(Some(listen.listened_at));
             }
         }
-        self.save()
+        self.save()?;
+        Ok(newest)
     }
 
     /// Un passage : de la page la plus récente vers le passé, jusqu'à une page vide ou une page qui
     /// passe sous la borne (le curseur moins 48 h ; sans curseur, tout l'historique). Le signal de vie
     /// part après la première réponse de ListenBrainz : un utilisateur inconnu n'en envoie aucun, et
     /// le seuil de silence de la source alerte.
+    ///
+    /// Le curseur n'avance qu'à la fin d'un passage complet (page vide ou borne franchie) : les pages
+    /// vont vers le passé, un passage interrompu (erreur, quota épuisé pour longtemps) laisserait
+    /// sinon un trou sous la nouvelle borne. Le suivant relit la même fenêtre, en `duplicate`. Une
+    /// page dont la plus ancienne écoute n'est pas avant la précédente `max_ts` est une API qui ne
+    /// recule plus : `service_unavailable`, plutôt qu'une boucle sans fin.
     pub async fn tick(&mut self) -> Result<TickReport, TickError> {
         let mut report = TickReport::default();
         let now = Utc::now();
         let bound = self.state.cursor.map(|c| c - OVERLAP_SECONDS);
+        let mut newest = None;
         let mut max_ts = None;
         let mut wait = None;
-        loop {
+        let complete = loop {
             if let Some(wait) = wait {
                 tokio::time::sleep(wait).await;
             }
@@ -422,29 +435,38 @@ impl Collector {
                 self.ingest.heartbeat().await?;
             }
             if page.listens.is_empty() {
-                break;
+                break true;
             }
             report.pages += 1;
-            self.store_page(&page.listens, bound, &mut report).await?;
             let oldest = page
                 .listens
                 .iter()
                 .filter_map(|l| l.get("listened_at").and_then(Value::as_i64))
                 .min();
+            if let (Some(oldest), Some(max_ts)) = (oldest, max_ts)
+                && oldest >= max_ts
+            {
+                return Err(ServiceError::Unavailable { reason: "order" }.into());
+            }
+            newest = newest.max(self.store_page(&page.listens, bound, &mut report).await?);
             // Sans heure lisible, la page suivante ne se désigne pas : le passage s'arrête là.
-            let Some(oldest) = oldest else { break };
+            let Some(oldest) = oldest else { break false };
             if bound.is_some_and(|b| oldest < b) {
-                break;
+                break true;
             }
             max_ts = Some(oldest);
             wait = Some(self.config.pause);
             if page.remaining == Some(0) {
                 match page.reset_in.filter(|r| *r < MAX_QUOTA_WAIT) {
                     Some(reset_in) => wait = Some(reset_in.max(self.config.pause)),
-                    None => break,
+                    None => break false,
                 }
             }
+        };
+        if complete {
+            self.state.cursor = self.state.cursor.max(newest);
         }
+        report.interrupted = !complete;
         self.state.last_pass_at = Some(now);
         // Toujours réécrit : la date du fichier sert au contrôle de santé du conteneur.
         self.save()?;
@@ -463,6 +485,7 @@ impl Collector {
                     duplicate = report.duplicate,
                     rejected = report.rejected,
                     ignored = report.ignored,
+                    interrupted = report.interrupted,
                     "listenbrainz pass completed"
                 );
                 (self.config.interval, SourceStatus::ok())

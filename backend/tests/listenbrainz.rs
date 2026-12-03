@@ -66,6 +66,10 @@ struct Data {
     remaining: Option<u32>,
     reset_in: Option<u64>,
     calls: Vec<Call>,
+    /// À partir de cet appel (compté depuis 1), une erreur 500.
+    fail_from_call: Option<usize>,
+    /// Une API qui ne recule plus : `max_ts` sans effet.
+    ignore_max_ts: bool,
 }
 
 #[derive(Clone)]
@@ -97,7 +101,9 @@ async fn listens(
     if let Some(reset_in) = data.reset_in {
         limits.push(("x-ratelimit-reset-in", reset_in.to_string()));
     }
-    let mut response = match data.status {
+    let failing = data.fail_from_call.is_some_and(|n| data.calls.len() >= n);
+    let max_ts = max_ts.filter(|_| !data.ignore_max_ts);
+    let mut response = match if failing { 500 } else { data.status } {
         200 => {
             let mut page: Vec<Value> = data
                 .listens
@@ -456,17 +462,85 @@ async fn a_spent_quota_waits_briefly_or_ends_the_pass() {
     assert_eq!(report.accepted, 150, "la page suivante après une seconde");
     assert!(started.elapsed() >= Duration::from_secs(1));
 
-    // Une attente d'une minute ou plus : le passage s'arrête là, réussi.
+    assert!(!report.interrupted);
+
+    // Une attente d'une minute ou plus : le passage s'arrête là, réussi, sans avancer le curseur.
     std::fs::remove_file(bench.state_path()).unwrap();
     fake.with(|d| d.reset_in = Some(120));
     fake.calls();
-    let report = Collector::new(bench.config(&fake, None))
-        .unwrap()
-        .tick()
-        .await
-        .unwrap();
+    let mut collector = Collector::new(bench.config(&fake, None)).unwrap();
+    let report = collector.tick().await.unwrap();
     assert_eq!(fake.calls().len(), 1);
     assert_eq!((report.pages, report.duplicate), (1, 100));
+    assert!(report.interrupted);
+    assert_eq!(collector.cursor(), None);
+    assert!(collector.last_pass_at().is_some());
+
+    // Le quota rouvert : le passage suivant relit tout l'historique.
+    fake.with(|d| d.remaining = None);
+    let report = collector.tick().await.unwrap();
+    assert_eq!((report.duplicate, report.interrupted), (150, false));
+    assert_eq!(collector.cursor(), Some(newest));
+}
+
+#[tokio::test]
+async fn an_interrupted_first_pass_takes_the_rest_next_time() {
+    let bench = Bench::new().await;
+    let fake = Fake::start().await;
+    let newest = Utc::now().timestamp() - HOUR;
+    fake.with(|d| {
+        d.listens = history(newest, 220, 600);
+        d.fail_from_call = Some(2);
+    });
+    let mut collector = bench.collector(&fake);
+    assert_eq!(
+        collector.tick().await.unwrap_err(),
+        TickError::Service(ServiceError::Failed { status: 500 })
+    );
+    assert_eq!(bench.journal().await, 100, "la première page est partie");
+    assert_eq!(collector.cursor(), None, "le curseur n'a pas avancé");
+
+    // Relancé (et même redémarré) : la suite de l'historique arrive.
+    fake.with(|d| d.fail_from_call = None);
+    let mut collector = bench.collector(&fake);
+    assert_eq!(collector.cursor(), None);
+    let report = collector.tick().await.unwrap();
+    assert_eq!((report.accepted, report.duplicate), (120, 100));
+    assert_eq!(bench.journal().await, 220);
+    assert_eq!(collector.cursor(), Some(newest));
+
+    // Interrompu au second passage aussi : le curseur reste où il était.
+    fake.with(|d| {
+        d.listens.push(listen(newest + 60, &msid(9999)));
+        d.fail_from_call = Some(d.calls.len() + 2);
+    });
+    let mut wide = bench.collector(&fake);
+    // Toute la fenêtre tient en trois pages : l'erreur tombe sur la deuxième.
+    assert!(wide.tick().await.is_err());
+    assert_eq!(wide.cursor(), Some(newest));
+}
+
+#[tokio::test]
+async fn an_api_that_does_not_go_back_ends_the_pass() {
+    let bench = Bench::new().await;
+    let fake = Fake::start().await;
+    fake.with(|d| {
+        d.listens = history(Utc::now().timestamp() - HOUR, 150, 600);
+        d.ignore_max_ts = true;
+    });
+    let mut collector = bench.collector(&fake);
+    assert_eq!(
+        collector.tick().await.unwrap_err(),
+        TickError::Service(ServiceError::Unavailable { reason: "order" })
+    );
+    assert_eq!(fake.calls().len(), 2, "aucune boucle");
+    assert_eq!(collector.cursor(), None);
+    collector.pass().await;
+    let state = bench.status().await.unwrap();
+    assert_eq!(
+        (&state["state"], &state["reason"]),
+        (&json!("error"), &json!("service_unavailable"))
+    );
 }
 
 #[tokio::test]
@@ -488,6 +562,7 @@ async fn a_listen_without_msid_is_ignored() {
             duplicate: 0,
             rejected: 0,
             ignored: 2,
+            interrupted: false,
         }
     );
     assert_eq!(bench.journal().await, 1);
