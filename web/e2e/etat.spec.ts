@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { API_URL, checkLayout, DESKTOP, fullShot, GARMIN_TOKEN, GITHUB_TOKEN, IPHONE_TOKEN, LASTFM_TOKEN, login, openMenu, PASSWORD, RIOT_TOKEN, STEAM_TOKEN, TWITCH_TOKEN, USER, VALORANT_TOKEN } from './helpers'
+import { API_URL, checkLayout, DESKTOP, fullShot, GARMIN_TOKEN, GITHUB_TOKEN, IPHONE_TOKEN, LISTENBRAINZ_TOKEN, login, openMenu, PASSWORD, RIOT_TOKEN, STEAM_TOKEN, TWITCH_TOKEN, USER, VALORANT_TOKEN } from './helpers'
 
 // La page d'état des trackers. Les états entrent comme ceux des connecteurs, par la vraie route
 // `PUT /v1/sources/me/status` et le token de la source ; seul le silence se simule dans la base jetable.
-// Les libellés (« Garmin Connect », « Musique », « Raccourci café ») sont posés par web/test.sh.
+// Les libellés (« Garmin Connect », « ListenBrainz », « Raccourci café ») sont posés par web/test.sh.
 const SHOTS = process.env.E2E_SCREENSHOTS ?? 'e2e-artifacts/screenshots'
 const DAY = 86_400_000
 const path = (url: string) => new URL(url).pathname
@@ -40,8 +40,8 @@ const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).t
 
 /** Les autres fichiers retrouvent des sources sans état ni silence. */
 async function restore(request: APIRequestContext) {
-  sql("UPDATE core.sources SET status = NULL, status_reported_at = NULL WHERE name IN ('garmin', 'lastfm', 'youtube', 'twitch', 'steam', 'github', 'riot', 'valorant')")
-  await heartbeat(request, LASTFM_TOKEN)
+  sql("UPDATE core.sources SET status = NULL, status_reported_at = NULL WHERE name IN ('garmin', 'listenbrainz', 'youtube', 'twitch', 'steam', 'github', 'riot', 'valorant')")
+  await heartbeat(request, LISTENBRAINZ_TOKEN)
   await heartbeat(request, GARMIN_TOKEN)
   await heartbeat(request, TWITCH_TOKEN)
   await heartbeat(request, STEAM_TOKEN)
@@ -80,7 +80,7 @@ test('la page exige la session, et sa lecture aussi', async ({ page, request }) 
 test('une carte par tracker : fonctionne, à faire, en panne, silencieux, et le point du menu', async ({ page, request }) => {
   await report(request, GARMIN_TOKEN, { state: 'ok', expires_at: inDays(300), next_run_at: inMinutes(12), last_collected_at: inMinutes(-20) })
   await heartbeat(request, GARMIN_TOKEN)
-  await heartbeat(request, LASTFM_TOKEN)
+  await heartbeat(request, LISTENBRAINZ_TOKEN)
   await heartbeat(request, TWITCH_TOKEN)
   await heartbeat(request, STEAM_TOKEN)
   await heartbeat(request, GITHUB_TOKEN)
@@ -102,7 +102,9 @@ test('une carte par tracker : fonctionne, à faire, en panne, silencieux, et le 
   await expect(garmin).toContainText('Dernière collecteil y a 20\u00a0min')
   await expect(garmin).toContainText(/Clévalable jusqu'au \d+\s\S+\s\d{4}/)
   await expect(garmin.getByRole('heading', { name: 'Que faire' })).toHaveCount(0)
-  await expect(card(page, 'Musique').getByTestId('status-word')).toHaveText('Fonctionne')
+  // ListenBrainz, la musique en direct ; Last.fm n'est plus qu'un historique, sans carte.
+  await expect(card(page, 'ListenBrainz').getByTestId('status-word')).toHaveText('Fonctionne')
+  await expect(card(page, 'Last.fm')).toHaveCount(0)
   const coffee = card(page, 'Raccourci café')
   await expect(coffee.getByTestId('status-word')).toHaveText('Fonctionne')
   await expect(coffee).toContainText('Dernier contact')
@@ -163,11 +165,11 @@ test('une carte par tracker : fonctionne, à faire, en panne, silencieux, et le 
   await expect(page.getByTestId('menu-dot')).toHaveCount(0)
 
   // Plus de contact depuis le seuil : silencieux, sans point (rien à faire tant que ça se résout seul).
-  sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'lastfm'")
+  sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'listenbrainz'")
   await page.reload()
-  const music = card(page, 'Musique')
+  const music = card(page, 'ListenBrainz')
   await expect(music.getByTestId('status-word')).toHaveText('Silencieux')
-  await expect(music).toContainText('Aucun contact réussi avec Last.fm depuis plus de 6 h')
+  await expect(music).toContainText('Aucun contact réussi avec ListenBrainz depuis plus de 6 h')
   await expect(page.getByTestId('status-word').filter({ hasText: 'Silencieux' })).toHaveCount(1)
   await expect(page.getByTestId('menu-dot')).toHaveCount(0)
 })
@@ -176,7 +178,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(colorScheme, () => {
     test.use({ colorScheme })
 
-    /** Les captures : Garmin à faire, la musique silencieuse, le café qui fonctionne. */
+    /** Les captures : Garmin à faire, ListenBrainz silencieux, le café qui fonctionne. */
     async function scene(request: APIRequestContext) {
       await report(request, GARMIN_TOKEN, {
         state: 'action_required',
@@ -184,7 +186,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         expires_at: inDays(300),
         next_run_at: inMinutes(14),
       })
-      sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'lastfm'")
+      sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'listenbrainz'")
     }
 
     test(`page d'état à 390 px, ${colorScheme}`, async ({ page, request }) => {
@@ -207,7 +209,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await login(page)
         await openStatus(page)
         await expect(page.getByRole('complementary', { name: 'Menu' }).getByTestId('status-dot')).toBeVisible()
-        await expect(card(page, 'Musique').getByTestId('status-word')).toHaveText('Silencieux')
+        await expect(card(page, 'ListenBrainz').getByTestId('status-word')).toHaveText('Silencieux')
         await checkLayout(page)
         await fullShot(page, `${SHOTS}/${colorScheme}-large-etat.png`)
       })

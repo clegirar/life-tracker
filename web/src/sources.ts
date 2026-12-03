@@ -19,7 +19,7 @@ export interface KeyInfo {
 export interface TrackerSheet {
   id: string
   title: string
-  /** Le nom des sources qui l'alimentent : un remplacement de token crée `garmin-2`, `lastfm-2`. */
+  /** Le nom des sources qui l'alimentent : un remplacement de token crée `garmin-2`, `listenbrainz-2`. */
   source: RegExp
   /** Comment les données arrivent : qui collecte, à quel rythme, par où. */
   arrival: string
@@ -52,12 +52,12 @@ export const TRACKERS: TrackerSheet[] = [
   {
     id: 'musique',
     title: 'Musique',
-    source: /^lastfm\b/,
+    source: /^listenbrainz\b/,
     arrival:
-      "Le collecteur du NAS interroge Last.fm toutes les 5 min et relit les 48 dernières heures. L'historique d'avant vient de l'export Apple Music, importé une fois à la main (`import-apple`).",
+      "FastScrobbler, sur l'iPhone, envoie chaque écoute d'Apple Music à ListenBrainz ; le collecteur du NAS l'interroge toutes les 5 min et relit les 48 dernières heures. Last.fm a servi jusqu'au 1er déc. 2026, avant que son API ne demande un abonnement Pro ; l'historique d'avant vient de l'export Apple Music, importé une fois à la main (`import-apple`).",
     keys: [
-      { name: "Clé d'API Last.fm (`LASTFM_API_KEY`)", expiry: NO_KNOWN_EXPIRY },
-      sourceToken('lastfm'),
+      { name: 'Token utilisateur ListenBrainz (`LISTENBRAINZ_API_TOKEN`, facultatif)', expiry: NO_EXPIRY },
+      sourceToken('listenbrainz'),
       sourceToken('apple'),
     ],
   },

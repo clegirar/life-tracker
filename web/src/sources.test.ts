@@ -113,6 +113,17 @@ describe('la fiche GitHub', () => {
     expect(keyExpiry(key, null, NOW).live).toBe(false)
   })
 
+  it('la fiche Musique nomme le token ListenBrainz, sans échéance', () => {
+    const music = sheet('musique')
+    expect(music.arrival).toContain('FastScrobbler')
+    expect(music.keys.map((key) => key.name)).toEqual([
+      'Token utilisateur ListenBrainz (`LISTENBRAINZ_API_TOKEN`, facultatif)',
+      'Token de la source `listenbrainz`',
+      'Token de la source `apple`',
+    ])
+    expect(music.keys[0].expiry).toBe('Sans échéance.')
+  })
+
   it('nomme le token de la source par sa variable', () => {
     const token = sheet('github').keys.find((key) => !key.live)!
     expect(token.name).toBe('Token de la source `github` (`GITHUB_INGEST_TOKEN`)')
@@ -122,9 +133,12 @@ describe('la fiche GitHub', () => {
 
 describe('les sources des fiches', () => {
   it('trouvent la source active, même recréée', () => {
-    const data = { sources: [source({ name: 'garmin-2' }), source({ name: 'lastfm', label: 'Musique' })] }
+    const data = {
+      sources: [source({ name: 'garmin-2' }), source({ name: 'lastfm', label: 'Musique' }), source({ name: 'listenbrainz', label: 'Musique' })],
+    }
     expect(sourceOf(sheet('garmin'), data)?.name).toBe('garmin-2')
-    expect(sourceOf(sheet('musique'), data)?.name).toBe('lastfm')
+    // Last.fm n'est plus que de l'historique : la fiche suit ListenBrainz.
+    expect(sourceOf(sheet('musique'), data)?.name).toBe('listenbrainz')
     expect(sourceOf(sheet('youtube'), data)).toBeNull()
     expect(sourceOf(sheet('cafe'), null)).toBeNull()
   })

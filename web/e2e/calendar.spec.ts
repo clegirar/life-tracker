@@ -7,7 +7,7 @@ import {
   checkLayout,
   clearDay,
   IOS_TOKEN,
-  LASTFM_TOKEN,
+  LISTENBRAINZ_TOKEN,
   login,
   noon,
   parisToday,
@@ -35,7 +35,7 @@ function sql(statement: string) {
 }
 
 async function heartbeat(request: APIRequestContext) {
-  const response = await request.post(`${API_URL}/v1/heartbeat`, { headers: { Authorization: `Bearer ${LASTFM_TOKEN}` } })
+  const response = await request.post(`${API_URL}/v1/heartbeat`, { headers: { Authorization: `Bearer ${LISTENBRAINZ_TOKEN}` } })
   expect(response.status()).toBe(200)
 }
 
@@ -95,17 +95,17 @@ test('un enregistrement en erreur marque sa journée, et le compteur global le c
 test('une source muette marque les journées non couvertes, jusqu’à son rattrapage', async ({ page, request }) => {
   const cookie = await apiSession(request)
   try {
-    sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'lastfm'")
+    sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'listenbrainz'")
     const since = addDays(today, -2)
-    await expect.poll(async () => (await serverMonthDay(request, cookie, today)).pending).toEqual(['lastfm'])
-    expect((await serverMonthDay(request, cookie, since)).pending).toEqual(['lastfm'])
+    await expect.poll(async () => (await serverMonthDay(request, cookie, today)).pending).toEqual(['listenbrainz'])
+    expect((await serverMonthDay(request, cookie, since)).pending).toEqual(['listenbrainz'])
     expect((await serverMonthDay(request, cookie, addDays(today, -4))).pending).toEqual([])
     expect((await serverMonthDay(request, cookie, addDays(today, 1))).pending).toEqual([])
 
     await login(page)
     const now = await openMonthOf(page, today)
-    await expect(now).toHaveAccessibleName(/en attente de Last\.fm/)
-    await expect(page.getByText('Last.fm ne répond plus.')).toBeVisible()
+    await expect(now).toHaveAccessibleName(/en attente de ListenBrainz/)
+    await expect(page.getByText('ListenBrainz ne répond plus.')).toBeVisible()
     await expect(page.locator('.legend')).toContainText('En attente d’une source')
   } finally {
     await heartbeat(request)
@@ -244,10 +244,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await shot('2-mois-precedent')
 
       try {
-        sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'lastfm'")
+        sql("UPDATE core.sources SET last_seen_at = now() - interval '2 days' WHERE name = 'listenbrainz'")
         await page.goto('/')
         await openMonthOf(page, today)
-        await expect(page.getByText('Last.fm ne répond plus.')).toBeVisible()
+        await expect(page.getByText('ListenBrainz ne répond plus.')).toBeVisible()
         await checkLayout(page)
         await shot('3-en-attente')
       } finally {

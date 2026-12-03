@@ -1,8 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { addDays, apiSession, checkLayout, fullShot, login, noon, parisToday, previousDay, scrobble, send, waitForListens, type Listen } from './helpers'
+import { addDays, apiSession, checkLayout, DESKTOP, fullShot, listen, LISTENBRAINZ_TOKEN, login, noon, parisToday, previousDay, scrobble, send, waitForListens, type Listen } from './helpers'
 
 // Les écoutes entrent par la vraie API d'ingestion, avec le token de la source, comme le collecteur.
-// Noms fictifs. Chaque test a sa journée : le journal n'efface rien.
+// Noms fictifs. Chaque test a sa journée : le journal n'efface rien. Les écoutes Last.fm sont de
+// l'historique ; la source en direct est ListenBrainz.
 const today = parisToday()
 const SHOTS = process.env.E2E_SCREENSHOTS ?? 'e2e-artifacts/screenshots'
 const music = (page: Page) => page.getByTestId('music')
@@ -148,26 +149,61 @@ test('la journée de Paris : une écoute à 00:30 est du jour, pas de la veille'
   await expect(music(page).getByText('Minuit passé')).toHaveCount(0)
 })
 
+/** ListenBrainz a commencé avant hier : une journée sans écoute depuis est une vraie journée sans écoute. */
+async function seedListenbrainz(request: APIRequestContext, cookie: string) {
+  const date = addDays(today, -22)
+  await send(request, [listen(date, 0, { artist: 'Groupe Direct', track: 'Titre direct', album: 'Album direct' })], LISTENBRAINZ_TOKEN)
+  await waitForListens(request, cookie, date, 1)
+}
+
+/** ListenBrainz se tait : `/v1/sources/health` le dit, sans attendre six heures. */
+async function silenceListenbrainz(page: Page) {
+  await page.route('**/v1/sources/health', async (route) => {
+    const response = await route.fetch()
+    const health = await response.json()
+    health.sources.find((source: { name: string }) => source.name === 'listenbrainz').silent = true
+    await route.fulfill({ response, json: health })
+  })
+}
+
+test('une écoute ListenBrainz avec sa durée donne ses minutes', async ({ page, request }) => {
+  const date = addDays(today, -23)
+  const cookie = await apiSession(request)
+  await send(
+    request,
+    [
+      listen(date, 0, { artist: 'Groupe Écouté', track: 'Quatre minutes', album: 'Album Écouté', durationMs: 240_000 }),
+      listen(date, 5, { artist: 'Groupe Écouté', track: 'Deux minutes', album: 'Album Écouté', durationMs: 120_000 }),
+    ],
+    LISTENBRAINZ_TOKEN,
+  )
+  await waitForListens(request, cookie, date, 2)
+
+  await login(page)
+  await page.goto(`/jour/${date}`)
+  await expect(page.getByTestId('listens')).toHaveText('2')
+  await expect(page.getByTestId('minutes')).toHaveText('6 min')
+  await expect(music(page).getByText(/durée inconnue/)).toHaveCount(0)
+  await expect(music(page).getByText('Groupe Écouté · 2 écoutes')).toBeVisible()
+  await expect(music(page).locator('.row')).toHaveCount(2)
+})
+
 test('une journée sans écoute et une panne ne se confondent pas', async ({ page, request }) => {
   const cookie = await apiSession(request)
   await seedDay(request, cookie, addDays(today, -2))
+  await seedListenbrainz(request, cookie)
   await login(page)
   await previousDay(page, 1)
   await expect(music(page).getByText('Aucune écoute hier.')).toBeVisible()
   await expect(page.getByTestId('listens')).toHaveCount(0)
 
   // Le connecteur se tait : la même journée n'est plus une journée sans écoute.
-  await page.route('**/v1/sources/health', async (route) => {
-    const response = await route.fetch()
-    const health = await response.json()
-    health.sources.find((source: { name: string }) => source.name === 'lastfm').silent = true
-    await route.fulfill({ response, json: health })
-  })
+  await silenceListenbrainz(page)
   // L'adresse garde le jour.
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Hier' })).toBeVisible()
-  await expect(page.getByTestId('music-alert')).toContainText('Last.fm ne répond plus.')
-  await expect(music(page)).toContainText('Pas de données')
+  await expect(page.getByTestId('music-alert')).toContainText('ListenBrainz ne répond plus.')
+  await expect(music(page)).toContainText('Pas de données : ListenBrainz ne répond plus, cette journée peut être incomplète.')
   await expect(music(page).getByText('Aucune écoute hier.')).toHaveCount(0)
 })
 
@@ -224,6 +260,19 @@ for (const [colorScheme, daysAgo] of [['light', 4], ['dark', 5]] as const) {
       await expect(page.getByTestId('music-alert')).toContainText('Musique à vérifier.')
       await checkLayout(page)
       await shot('4-a-verifier')
+
+      // ListenBrainz se tait : l'alerte le nomme, et hier n'est plus une journée sans écoute.
+      await page.unroute('**/v1/sources/health')
+      await seedListenbrainz(request, cookie)
+      await silenceListenbrainz(page)
+      await page.goto(`/jour/${addDays(today, -1)}`)
+      await expect(page.getByTestId('music-alert')).toContainText('ListenBrainz ne répond plus.')
+      await expect(music(page)).toContainText('Pas de données : ListenBrainz ne répond plus')
+      await checkLayout(page)
+      await shot('5-listenbrainz-muet')
+      await page.setViewportSize(DESKTOP)
+      await checkLayout(page)
+      await fullShot(page, `${SHOTS}/${colorScheme}-large-musique-listenbrainz-muet.png`)
     })
   })
 }

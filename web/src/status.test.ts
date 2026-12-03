@@ -91,15 +91,43 @@ describe("l'état d'une carte", () => {
   it('donne une marche générique pour une autre clé refusée', () => {
     const card = sourceCard(
       source({
-        name: 'lastfm',
-        label: 'Musique',
+        name: 'autre',
+        label: 'Autre',
         status: { state: 'action_required', reason: 'key_rejected', expires_at: null, next_run_at: null },
       }),
       NOW,
     )
     expect(card.guidance?.title).toBe('Le service refuse la clé du collecteur : elle a expiré ou a été révoquée.')
-    expect(card.guidance?.steps.join(' ')).toContain('LASTFM_API_KEY')
+    expect(card.guidance?.steps.join(' ')).toContain('`secrets/collector.env`')
     expect(card.guidance?.steps.join(' ')).not.toContain('Garmin')
+  })
+
+  it('dit quoi vérifier quand ListenBrainz refuse le compte ou le token', () => {
+    const card = sourceCard(
+      source({
+        name: 'listenbrainz',
+        label: 'Musique',
+        status: { state: 'action_required', reason: 'key_rejected', expires_at: null, next_run_at: null },
+      }),
+      NOW,
+    )
+    expect(card.state).toBe('todo')
+    expect(card.guidance?.title).toBe('ListenBrainz ne reconnaît pas le compte ou refuse le token.')
+    const steps = card.guidance?.steps.join(' ')
+    expect(steps).toContain('`LISTENBRAINZ_USER`')
+    expect(steps).toContain('`LISTENBRAINZ_API_TOKEN`')
+    expect(steps).toContain('listenbrainz.org/settings')
+    expect(steps).toContain('sudo docker compose up -d collector')
+  })
+
+  it('laisse le collecteur attendre seul la limite de ListenBrainz', () => {
+    const card = sourceCard(
+      source({ name: 'listenbrainz-2', label: 'Musique', status: { state: 'error', reason: 'rate_limited', expires_at: null, next_run_at: null } }),
+      NOW,
+    )
+    expect(card.guidance?.title).toBe("ListenBrainz limite les appels pour l'instant.")
+    expect(card.guidance?.steps).toEqual([])
+    expect(card.guidance?.note).toContain('attend seul')
   })
 
   it('prévient quatorze jours avant l’échéance, et après', () => {
@@ -122,9 +150,9 @@ describe("l'état d'une carte", () => {
   })
 
   it('est silencieuse au-delà du seuil', () => {
-    const card = sourceCard(source({ name: 'lastfm', label: 'Musique', silence_threshold_seconds: 21_600, silent: true, status: null }), NOW)
+    const card = sourceCard(source({ name: 'listenbrainz', label: 'Musique', silence_threshold_seconds: 21_600, silent: true, status: null }), NOW)
     expect(card.state).toBe('silent')
-    expect(card.guidance?.title).toBe(`Aucun contact réussi avec Last.fm depuis plus de 6${NBSP}h : des données peuvent manquer.`)
+    expect(card.guidance?.title).toBe(`Aucun contact réussi avec ListenBrainz depuis plus de 6${NBSP}h : des données peuvent manquer.`)
   })
 
   it('traduit chaque raison', () => {
@@ -561,11 +589,13 @@ describe('les lignes', () => {
 
   it('signale des écoutes qui n’arrivent plus, sans changer l’état', () => {
     const card = sourceCard(
-      source({ name: 'lastfm', label: 'Musique', status: null, metrics: [{ metric: 'music.listen', label: 'Écoutes', last_at: iso(-4 * DAY) }] }),
+      source({ name: 'listenbrainz', label: 'Musique', status: null, metrics: [{ metric: 'music.listen', label: 'Écoutes', last_at: iso(-4 * DAY) }] }),
       NOW,
     )
     expect(card.state).toBe('ok')
-    expect(card.hint).toContain('scrobbler')
+    expect(card.hint).toBe(
+      'Aucune écoute depuis plus de 3 jours. Pause musicale, ou scrobbler arrêté ? Ouvre FastScrobbler sur le téléphone et vérifie que ListenBrainz reçoit tes écoutes.',
+    )
   })
 })
 

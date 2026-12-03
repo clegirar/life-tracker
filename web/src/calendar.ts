@@ -63,9 +63,9 @@ export const MARKER_LABELS: Record<Marker, string> = {
   check: 'À vérifier',
 }
 
-const SOURCE_NAMES: Record<string, string> = { lastfm: 'Last.fm', garmin: 'Garmin', twitch: 'Twitch', steam: 'Steam', riot: 'Riot Games', valorant: 'VALORANT', iphone: 'iPhone', github: 'GitHub' }
+const SOURCE_NAMES: Record<string, string> = { lastfm: 'Last.fm', listenbrainz: 'ListenBrainz', garmin: 'Garmin', twitch: 'Twitch', steam: 'Steam', riot: 'Riot Games', valorant: 'VALORANT', iphone: 'iPhone', github: 'GitHub' }
 
-/** Le nom d'une source tel qu'on le dit : `lastfm-2` reste Last.fm. */
+/** Le nom d'une source tel qu'on le dit : `listenbrainz-2` reste ListenBrainz. */
 export function sourceName(name: string): string {
   const base = name.replace(/-\d+$/, '')
   return SOURCE_NAMES[base] ?? name

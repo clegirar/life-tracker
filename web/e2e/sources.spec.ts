@@ -10,6 +10,7 @@ import {
   IOS_TOKEN,
   IPHONE_TOKEN,
   LASTFM_TOKEN,
+  LISTENBRAINZ_TOKEN,
   login,
   openMenu,
   PASSWORD,
@@ -105,6 +106,12 @@ test('les fiches, les autres clés et les échéances vivantes, sans aucune vale
   await expect(sheet(page, 'iphone')).toContainText('Token de la source iphone')
   await expect(sheet(page, 'iphone').getByTestId('key-expiry')).toContainText('Sans échéance.')
   await expect(sheet(page, 'musique')).toContainText('Token de la source apple')
+  // La musique arrive par ListenBrainz ; Last.fm n'est plus que l'historique jusqu'au 1er déc. 2026.
+  await expect(sheet(page, 'musique')).toContainText('FastScrobbler')
+  await expect(sheet(page, 'musique')).toContainText('LISTENBRAINZ_API_TOKEN')
+  await expect(sheet(page, 'musique')).toContainText('Token de la source listenbrainz')
+  await expect(sheet(page, 'musique')).not.toContainText('LASTFM_API_KEY')
+  await expect(sheet(page, 'musique').getByTestId('status-word')).toHaveText('Fonctionne')
   for (const name of ['NAS_SSH_KEY', 'TS_OAUTH_SECRET', 'WEB_EXT_API_KEY', 'MCP_LOGIN_HASH', 'tracker_owner', 'read:packages']) {
     await expect(page.locator('main')).toContainText(name)
   }
@@ -121,7 +128,7 @@ test('les fiches, les autres clés et les échéances vivantes, sans aucune vale
 
   // Aucun token, aucun mot de passe de l'environnement de test dans la page.
   const html = await page.content()
-  for (const secret of [IOS_TOKEN, LASTFM_TOKEN, APPLE_TOKEN, GARMIN_TOKEN, YOUTUBE_TOKEN, TWITCH_TOKEN, STEAM_TOKEN, IPHONE_TOKEN, PASSWORD]) {
+  for (const secret of [IOS_TOKEN, LASTFM_TOKEN, LISTENBRAINZ_TOKEN, APPLE_TOKEN, GARMIN_TOKEN, YOUTUBE_TOKEN, TWITCH_TOKEN, STEAM_TOKEN, IPHONE_TOKEN, PASSWORD]) {
     expect(secret.length).toBeGreaterThan(8)
     expect(html.includes(secret)).toBe(false)
   }

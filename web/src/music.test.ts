@@ -6,7 +6,7 @@ function health(overrides: { silent?: boolean; stale?: boolean; first?: string |
   const { silent = false, stale = false, first = '2026-10-01T10:00:00Z', connected = true } = overrides
   return {
     sources: connected
-      ? [{ name: 'lastfm', last_seen_at: null, silence_threshold_seconds: 21_600, silent }]
+      ? [{ name: 'listenbrainz', last_seen_at: null, silence_threshold_seconds: 21_600, silent }]
       : [],
     metrics: [
       {
@@ -15,7 +15,7 @@ function health(overrides: { silent?: boolean; stale?: boolean; first?: string |
         last_event_at: first,
         freshness_threshold_seconds: 259_200,
         stale,
-        coverage: first && connected ? [{ source: 'lastfm', first_at: first, last_at: first }] : [],
+        coverage: first && connected ? [{ source: 'listenbrainz', first_at: first, last_at: first }] : [],
       },
     ],
     errors: 0,
@@ -52,13 +52,13 @@ describe('musicAlert', () => {
     expect(musicAlert(health({ stale: true }))?.text).toContain('3 jours')
   })
   it('la panne passe avant', () => {
-    expect(musicAlert(health({ silent: true, stale: true }))?.title).toBe('Last.fm ne répond plus.')
+    expect(musicAlert(health({ silent: true, stale: true }))?.title).toBe('ListenBrainz ne répond plus.')
   })
   it('suit une source remplacée, mais pas un homonyme', () => {
     const renamed = health({ silent: true })
-    renamed.sources[0].name = 'lastfm-2'
+    renamed.sources[0].name = 'listenbrainz-2'
     expect(musicAlert(renamed)).not.toBeNull()
-    renamed.sources[0].name = 'lastfmish'
+    renamed.sources[0].name = 'listenbrainzish'
     expect(musicAlert(renamed)).toBeNull()
   })
 })
@@ -94,24 +94,61 @@ describe('un historique importé', () => {
     base.metrics[0].first_event_at = '2022-01-26T10:00:00Z'
     base.metrics[0].coverage = [
       { source: 'apple', first_at: '2022-01-26T10:00:00Z', last_at: '2026-10-15T10:00:00Z' },
-      { source: 'lastfm', first_at: '2026-10-20T10:00:00Z', last_at: '2026-10-30T10:00:00Z' },
+      { source: 'listenbrainz', first_at: '2026-10-20T10:00:00Z', last_at: '2026-10-30T10:00:00Z' },
     ]
     return base
   }
   const today = '2026-11-01'
 
-  it("dit qu'un jour de sa période n'a pas d'écoute, même si Last.fm se tait aujourd'hui", () => {
+  it("dit qu'un jour de sa période n'a pas d'écoute, même si ListenBrainz se tait aujourd'hui", () => {
     expect(musicEmptyText('2023-05-01', today, withHistory())).toBe('Aucune écoute ce jour-là.')
     expect(musicEmptyText('2023-05-01', today, withHistory(true))).toBe('Aucune écoute ce jour-là.')
   })
-  it("ne confond pas le trou entre l'export et Last.fm avec un silence", () => {
+  it("ne confond pas le trou entre l'export et ListenBrainz avec un silence", () => {
     expect(musicEmptyText('2026-10-17', today, withHistory())).toBe('Pas de données musicales à cette date.')
   })
   it('ne sait rien avant le début de son historique', () => {
     expect(musicEmptyText('2021-05-01', today, withHistory())).toBe('Pas de données musicales à cette date.')
   })
-  it('laisse Last.fm répondre après son démarrage', () => {
+  it('laisse ListenBrainz répondre après son démarrage', () => {
     expect(musicEmptyText('2026-10-25', today, withHistory())).toBe('Aucune écoute ce jour-là.')
+  })
+})
+
+describe('le passage de Last.fm à ListenBrainz', () => {
+  // Last.fm jusqu'au 1er déc., rien du 1er au 3, ListenBrainz depuis le 3.
+  const switched = (silent = false): SourcesHealth => {
+    const base = health({ silent, first: '2026-12-03T09:00:00Z' })
+    base.metrics[0].first_event_at = '2026-10-01T10:00:00Z'
+    base.metrics[0].coverage = [
+      { source: 'lastfm', first_at: '2026-10-01T10:00:00Z', last_at: '2026-12-01T11:14:00Z' },
+      { source: 'listenbrainz', first_at: '2026-12-03T09:00:00Z', last_at: '2026-12-03T09:00:00Z' },
+    ]
+    return base
+  }
+  const today = '2026-12-05'
+
+  it('un jour couvert par Last.fm compte comme historique', () => {
+    expect(musicEmptyText('2026-11-20', today, switched())).toBe('Aucune écoute ce jour-là.')
+    expect(musicEmptyText('2026-11-20', today, switched(true))).toBe('Aucune écoute ce jour-là.')
+  })
+  it('le trou entre Last.fm et ListenBrainz reste sans données', () => {
+    expect(musicEmptyText('2026-12-02', today, switched())).toBe('Pas de données musicales à cette date.')
+  })
+  it('ListenBrainz muet : alerte et texte le nomment', () => {
+    expect(musicAlert(switched(true))?.title).toBe('ListenBrainz ne répond plus.')
+    expect(musicEmptyText('2026-12-04', today, switched(true))).toBe(
+      'Pas de données : ListenBrainz ne répond plus, cette journée peut être incomplète.',
+    )
+  })
+  it('sans source ListenBrainz, la dit pas encore reliée', () => {
+    expect(musicEmptyText(today, today, health({ connected: false }))).toBe("ListenBrainz n'est pas encore relié.")
+  })
+  it('une source Last.fm ne fait pas la source en direct', () => {
+    const old = health()
+    old.sources[0].name = 'lastfm'
+    old.sources[0].silent = true
+    expect(musicAlert(old)).toBeNull()
   })
 })
 

@@ -80,10 +80,15 @@ printf '%s\n' "$E2E_PASSWORD" | ADMIN_DATABASE_URL="$(url tracker_admin admin-te
 E2E_IOS_TOKEN="$(ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin create-source ios 2>/dev/null)"
 export E2E_IOS_TOKEN
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin grant-kind ios coffee.cup 2>/dev/null
-E2E_LASTFM_TOKEN="$(ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin create-source lastfm --silence-threshold "6 hours" 2>/dev/null)"
+# Last.fm : un historique, comme l'export Apple (révoquée sur le NAS) ; sans seuil ni libellé, ni carte
+# d'état ni journée en attente. La musique en direct arrive par ListenBrainz, comme sur le NAS.
+E2E_LASTFM_TOKEN="$(ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin create-source lastfm 2>/dev/null)"
 export E2E_LASTFM_TOKEN
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin grant-kind lastfm lastfm.scrobble 2>/dev/null
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin grant-kind lastfm lastfm.track_info 2>/dev/null
+E2E_LISTENBRAINZ_TOKEN="$(ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin create-source listenbrainz --silence-threshold "6 hours" --label "ListenBrainz" 2>/dev/null)"
+export E2E_LISTENBRAINZ_TOKEN
+ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin grant-kind listenbrainz listenbrainz.listen 2>/dev/null
 E2E_APPLE_TOKEN="$(ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin create-source apple 2>/dev/null)"
 export E2E_APPLE_TOKEN
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin grant-kind apple apple.play_history_row 2>/dev/null
@@ -130,7 +135,6 @@ for kind in overland.location overland.visit; do
 done
 # Les noms affichés de la page d'état, comme sur le NAS.
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin set-label garmin "Garmin Connect" 2>/dev/null
-ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin set-label lastfm "Musique" 2>/dev/null
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin set-label ios "Raccourci café" 2>/dev/null
 ADMIN_DATABASE_URL="$(url tracker_admin admin-test)" "$BIN" admin set-label youtube "YouTube" 2>/dev/null
 
@@ -157,7 +161,7 @@ npx playwright test "$@"
 
 echo "▶ Les logs du backend ne contiennent ni mot de passe ni token"
 # Sans l'horodatage : « …:48.853Z » ressemble à la latitude des parcours fictifs.
-if sed 's/"timestamp":"[^"]*"//' "$LOG" | grep -qF -e "$E2E_PASSWORD" -e "$E2E_IOS_TOKEN" -e "$E2E_LASTFM_TOKEN" -e "$E2E_APPLE_TOKEN" -e "$E2E_GARMIN_TOKEN" -e "$E2E_YOUTUBE_TOKEN" -e "$E2E_TWITCH_TOKEN" -e "$E2E_STEAM_TOKEN" -e "$E2E_GITHUB_TOKEN" -e "$E2E_IPHONE_TOKEN" -e "$E2E_RIOT_TOKEN" -e "$E2E_VALORANT_TOKEN" -e "Champion Fictif" -e "Agent Fictif" -e "Carte Fictive" -e "depot-fictif" -e "compteur fictif" -e "bogue fictif" -e "JeuFictif" -e "Jeu Fictif" -e "Succès fictif" -e "StreamFictif" -e "streamfictif" -e "Ville Fictive" -e "Chaîne Fictive" -e "vidéo fictive" -e "Fictif-code" -e "etatFictif" -e "48.85" -e "Artiste Fictif" -e "Titre fictif" -e "Réseau fictif" -e "iphone-fictif"; then
+if sed 's/"timestamp":"[^"]*"//' "$LOG" | grep -qF -e "$E2E_PASSWORD" -e "$E2E_IOS_TOKEN" -e "$E2E_LASTFM_TOKEN" -e "$E2E_LISTENBRAINZ_TOKEN" -e "$E2E_APPLE_TOKEN" -e "$E2E_GARMIN_TOKEN" -e "$E2E_YOUTUBE_TOKEN" -e "$E2E_TWITCH_TOKEN" -e "$E2E_STEAM_TOKEN" -e "$E2E_GITHUB_TOKEN" -e "$E2E_IPHONE_TOKEN" -e "$E2E_RIOT_TOKEN" -e "$E2E_VALORANT_TOKEN" -e "Champion Fictif" -e "Agent Fictif" -e "Carte Fictive" -e "depot-fictif" -e "compteur fictif" -e "bogue fictif" -e "JeuFictif" -e "Jeu Fictif" -e "Succès fictif" -e "StreamFictif" -e "streamfictif" -e "Ville Fictive" -e "Chaîne Fictive" -e "vidéo fictive" -e "Fictif-code" -e "etatFictif" -e "48.85" -e "Artiste Fictif" -e "Titre fictif" -e "Réseau fictif" -e "iphone-fictif"; then
   echo "ÉCHEC : secret dans les logs" >&2
   exit 1
 fi
